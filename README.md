@@ -1,6 +1,6 @@
 # AccessCheck
 
-AccessCheck checks observed application behavior against reviewed permission rules. Sprint 1 implements a managed local demo for editor updates, readonly UI checks, and offline evaluation of supplied evidence. The broader product design follows below.
+AccessCheck checks observed application behavior against reviewed permission rules. Sprint 1 implements a managed local demo for editor and readonly UI, API, and resulting-state checks, plus offline evaluation of supplied evidence. The broader product design follows below.
 
 ## Install and run
 
@@ -14,20 +14,32 @@ npm test
 npm run demo
 ```
 
-The demo builds TypeScript, starts a loopback HTTP server, launches headless Chromium, and writes the editor report to `results/demo.json`. Each run owns its server and synthetic fixtures.
+The demo builds TypeScript, starts a loopback HTTP server, launches headless Chromium, runs both identities, and writes the full report to `results/demo.json`. Each run owns its server and synthetic fixtures. The following commands deliberately inject faults into that local synthetic server; they do not target external applications.
+
+| Command | Server behavior | Report | Expected exit |
+|---|---|---|---|
+| `npm run demo` | Correct authorization for both identities | `results/demo.json` | 0 |
+| `npm run demo:unauthorized-update` | Readonly API update is incorrectly accepted | `results/live-unauthorized-update.json` | 1 |
+| `npm run demo:denied-but-mutated` | Readonly update changes data despite a denial response | `results/live-denied-but-mutated.json` | 1 |
+
+Exit 1 in the faulty demos means AccessCheck successfully detected the injected defect. Run each command separately; a shell chain using `&&` will stop at the first expected nonzero result. In PowerShell, inspect `$LASTEXITCODE` immediately after each command. `npm.cmd` may be used in place of `npm`.
 
 ```sh
 npm run build
 node dist/cli.js validate examples/editor.json
 node dist/cli.js plan examples/project.json
-node dist/cli.js run examples/project.json results/full.json
+node dist/cli.js run examples/editor.json results/editor.json
 node dist/cli.js replay examples/project.json examples/unauthorized-update.json results/unauthorized.json
 node dist/cli.js replay examples/project.json examples/denied-but-mutated.json results/mutated.json
 ```
 
-The full live plan and run return 2 because the readonly API mutation check lacks live coverage. The two replay commands return 1 for the mismatches in the supplied synthetic observations. Replay assumes its evidence source is trustworthy. It performs no authentication or live checks. Reports label the execution mode.
+The default demo returns 0 when both identities pass. The editor example selects only the editor rule; `npm run demo:editor` builds and runs it. The two replay commands above evaluate supplied observations without starting a browser/server. They are separate from the live faulty demos. Reports identify live runs and replays.
 
-PASS records a verified expectation, FAIL a contradiction, INCONCLUSIVE insufficient evidence, NOT_RUN an unexecuted check, and NOT_APPLICABLE a check outside the selected requirements. Exit 0 means the selected run completed and passed. Exit 1 means a demonstrated mismatch, including when another check was incomplete. Exit 2 means invalid configuration, a reporting error, or an incomplete run without a demonstrated mismatch. Cleanup errors affect completeness. See [the sprint handoff](docs/sprint-1.md) for verification and limitations.
+Only the demo launcher and server read `ACCESSCHECK_DEMO_MODE`, which defaults to `correct` and rejects unknown values. The named full-demo scripts select their mode explicitly. Direct CLI runs use the default unless this variable is explicitly set. Faults affect only authenticated readonly updates; identity verification, the UI, editor behavior and observer reads remain unchanged. The same rules, adapter and evaluator are used in all three modes.
+
+By default, the runner uses Playwright's installed Chromium. For a constrained local or CI environment, `ACCESSCHECK_CHROMIUM_EXECUTABLE_PATH` can explicitly select another installed Chromium executable. Compatibility with arbitrary browser versions is not guaranteed. The verification environment and browser override used for this change are recorded in [the sprint handoff](docs/sprint-1.md); ordinary Windows use does not require the override.
+
+PASS records a verified expectation, FAIL a contradiction, INCONCLUSIVE insufficient evidence, NOT_RUN an unexecuted check, and NOT_APPLICABLE a check outside the selected requirements. Exit 0 means the selected run completed and passed. Exit 1 means a demonstrated mismatch, including when another check was incomplete. Exit 2 means invalid configuration or an incomplete run without a demonstrated mismatch. Cleanup errors affect completeness. A report-write failure prints a diagnostic and returns 1 for a known mismatch or 2 otherwise. See [the sprint handoff](docs/sprint-1.md) for verification and limitations.
 
 ## Product design
 **One permission rule. Checks across the UI, API, and resulting application state.**

@@ -4,6 +4,7 @@ import {
   type BrowserContext,
   type APIRequestContext,
   type Browser,
+  type BrowserServer,
 } from "@playwright/test";
 import { startDemo } from "./demo.js";
 import type { Observation } from "./evaluation.js";
@@ -19,6 +20,7 @@ export async function collect(
 ) {
   const demo = await startDemo();
   let browser: Browser | undefined;
+  let server: BrowserServer | undefined;
   const cancel = () => {
     void browser
       ?.close()
@@ -26,7 +28,13 @@ export async function collect(
   };
   signal.addEventListener("abort", cancel);
   try {
-    browser = await chromium.launch({ timeout: 15000 });
+    server = await chromium.launchServer({
+      host: "127.0.0.1", timeout: 15000, handleSIGINT: false, handleSIGTERM: false,
+      // Optional local/CI override; the default remains Playwright's browser.
+      executablePath: process.env.ACCESSCHECK_CHROMIUM_EXECUTABLE_PATH || undefined,
+    });
+    process.send?.({event:"browser", pid:server.process().pid});
+    browser = await chromium.connect(server.wsEndpoint());
     for (const {
       caseId,
       rule: { subject, operation, required },
@@ -41,13 +49,13 @@ export async function collect(
       record(obs);
       const contexts: (BrowserContext | APIRequestContext)[] = [];
       const fixtures: string[] = [];
-      const headers = (id: string) => ({
-        Authorization: "Bearer " + (demo.credential(id) ?? "invalid"),
+      const headers = (id: string, client: "api" | "browser" | "observer") => ({
+        Authorization: "Bearer " + (demo.credential(id, client) ?? "invalid"),
       });
-      const apiClient = async (id: string) => {
+      const apiClient = async (id: string, clientKind: "observer" | "api" = "api") => {
         const client = await request.newContext({
           baseURL: demo.origin,
-          extraHTTPHeaders: headers(id),
+          extraHTTPHeaders: headers(id, clientKind),
           timeout: 5000,
           maxRedirects: 0,
         });
@@ -57,7 +65,7 @@ export async function collect(
       try {
         const ui = await browser.newContext({
           baseURL: demo.origin,
-          extraHTTPHeaders: headers(subject === "observer" ? "" : subject),
+          extraHTTPHeaders: headers(subject, "browser"),
         });
         contexts.push(ui);
         ui.setDefaultTimeout(5000);
@@ -70,7 +78,7 @@ export async function collect(
           obs.apiSubject = (await identity.json()).user;
         if (obs.browserSubject !== subject || obs.apiSubject !== subject)
           continue;
-        const observer = await apiClient("observer");
+        const observer = await apiClient("observer", "observer");
         const observe = async (key: string) => {
           const response = await observer.get("/records/" + key);
           if (response.status() !== 200)
@@ -102,6 +110,7 @@ export async function collect(
               if (!editable && (await button.isDisabled())) obs.ui = "disabled";
               if (subject === "editor" && obs.ui === "enabled") {
                 await main.getByLabel("Title").fill("Updated");
+                signal.throwIfAborted();
                 await button.click();
                 await main
                   .locator("output")
@@ -114,6 +123,7 @@ export async function collect(
             process.stderr.write("UI observation interrupted\n");
           }
         }
+        signal.throwIfAborted();
         if (
           (required.includes("api") || required.includes("state")) &&
           demoAdapter.supports(subject, operation, "api")
@@ -122,20 +132,24 @@ export async function collect(
           fixtures.push(apiKey);
           if ((await observe(apiKey)) !== "original")
             throw Error("Invalid API fixture");
-          const response = await api.put("/records/" + apiKey, {
-            data: "Updated",
-            maxRetries: 0,
-          });
-          const data = await response.json();
-          if (
-            response.status() === 200 &&
-            data.id === apiKey &&
-            data.title === "Updated"
-          )
-            obs.api = "allow";
-          if (response.status() === 403 && data.error === "Permission denied")
-            obs.api = "deny";
-          obs.apiTitle = await observe(apiKey);
+          signal.throwIfAborted();
+          try {
+            const response = await api.put("/records/" + apiKey, {
+              data: "Updated",
+              maxRetries: 0,
+            });
+            const data = await response.json();
+            if (
+              response.status() === 200 &&
+              data.id === apiKey &&
+              data.title === "Updated"
+            )
+              obs.api = "allow";
+            if (response.status() === 403 && data.error === "Permission denied")
+              obs.api = "deny";
+          } finally {
+            obs.apiTitle = await observe(apiKey);
+          }
         }
       } catch {
         process.stderr.write(
@@ -159,7 +173,7 @@ export async function collect(
     try {
       await browser?.close();
     } finally {
-      await demo.close();
+      try { await server?.close(); } finally { await demo.close(); }
     }
   }
 }

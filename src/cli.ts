@@ -50,6 +50,8 @@ async function main() {
   let error: string | undefined;
   const abort = new AbortController();
   const stop = () => abort.abort();
+  const ipcStop = (message: unknown) => { if (message === "cancel") stop(); };
+  if (process.send) process.on("message", ipcStop);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
@@ -80,6 +82,7 @@ async function main() {
     error = "Execution or evidence loading failed";
     if (command === "replay") evidence.clear();
   } finally {
+    process.removeListener("message", ipcStop);
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
   }
@@ -110,7 +113,12 @@ async function main() {
     complete,
     failed,
   };
-  await save(command === "run" ? arg! : extra!, report);
+  try {
+    await save(command === "run" ? arg! : extra!, report);
+  } catch {
+    console.error("Report write failed. Demonstrated mismatch: " + failed);
+    return failed ? 1 : 2;
+  }
   console.log(
     cases
       .map(

@@ -4,15 +4,22 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 
 export async function startDemo() {
+  // Fault injection belongs only to this synthetic loopback server. The runner
+  // and evaluator receive normal HTTP/state observations, never this setting.
+  const mode = process.env.ACCESSCHECK_DEMO_MODE ?? "correct";
+  if (!["correct", "unauthorized-update", "denied-but-mutated"].includes(mode))
+    throw Error("Invalid ACCESSCHECK_DEMO_MODE");
   const tokens = new Map(
     ["readonly", "editor", "observer"].map((user) => [user, randomUUID()]),
   );
   const fixtures = new Map<string, string>();
+  let mutations = 0;
   const server = createServer((req, res) => {
     const send = (status: number, data: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     };
+    if (req.method === "PUT") mutations++;
     const user = [...tokens].find(
       ([, token]) => req.headers.authorization === "Bearer " + token,
     )?.[0];
@@ -22,6 +29,10 @@ export async function startDemo() {
     const key = match?.[2];
     if (!key || !fixtures.has(key))
       return send(404, { error: "Unknown record" });
+    if (match?.[1] === "ui" && process.send && process.env.ACCESSCHECK_TEST_PAUSE === "1") {
+      process.send({event:"ready", origin:"http://127.0.0.1:" + (server.address() as AddressInfo).port});
+      return; // Hold the response until the interrupted run closes the server.
+    }
     if (match?.[1] === "ui" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end(`<!doctype html><title>Record</title><main data-id="${key}">
@@ -34,7 +45,9 @@ export async function startDemo() {
     } else if (req.method === "GET") {
       send(200, { id: key, title: fixtures.get(key) });
     } else if (req.method === "PUT" && match?.[1] === "records") {
-      if (user !== "editor") return send(403, { error: "Permission denied" });
+      const injectReadonlyFault = user === "readonly" && mode !== "correct";
+      if (user !== "editor" && !injectReadonlyFault)
+        return send(403, { error: "Permission denied" });
       let title = "";
       req
         .setEncoding("utf8")
@@ -45,6 +58,8 @@ export async function startDemo() {
           if (!/^[a-zA-Z0-9 -]{1,64}$/.test(title))
             return send(400, { error: "Invalid title" });
           fixtures.set(key, title);
+          if (injectReadonlyFault && mode === "denied-but-mutated")
+            return send(403, { error: "Permission denied" });
           send(200, { id: key, title });
         });
     } else send(405, { error: "Unsupported method" });
@@ -53,18 +68,26 @@ export async function startDemo() {
   await once(server, "listening");
   return {
     origin: "http://127.0.0.1:" + (server.address() as AddressInfo).port,
-    credential: (subject: string) => tokens.get(subject),
+    credential(subject: string, client: "browser" | "api" | "observer") {
+      if (client === "observer") return tokens.get("observer");
+      if (subject === "observer") return undefined;
+      const swapped = subject === "editor" && process.env.ACCESSCHECK_TEST_SWAP === client;
+      return tokens.get(swapped ? "readonly" : subject);
+    },
     fixture(runId: string) {
       const key = runId + "-" + randomUUID();
       fixtures.set(key, "Original");
+      process.send?.({ event: "fixture", key });
       return key;
     },
-    remove: (key: string) => fixtures.delete(key),
+    remove: (key: string) => process.env.ACCESSCHECK_TEST_CLEANUP !== "fail" && fixtures.delete(key),
     async close() {
       const closed = once(server, "close");
       server.close();
       server.closeAllConnections();
       await closed;
+      process.send?.({event:"closed", mutations, remaining:fixtures.size});
+      fixtures.clear();
     },
   };
 }

@@ -10,7 +10,10 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && playwright test",
-    "demo": "npm run build && node dist/cli.js run examples/editor.json results/demo.json"
+    "demo": "npm run build && node scripts/demo.mjs correct",
+    "demo:editor": "npm run build && node dist/cli.js run examples/editor.json results/editor.json",
+    "demo:unauthorized-update": "npm run build && node scripts/demo.mjs unauthorized-update",
+    "demo:denied-but-mutated": "npm run build && node scripts/demo.mjs denied-but-mutated"
   },
   "dependencies": {
     "zod": "4.6.7"

@@ -6,7 +6,7 @@ export const demoAdapter: AdapterCapabilities = {
   supports(subject, operation, check) {
     return (
       operation === "records.update" &&
-      (check !== "api" || subject === "editor")
+      (check !== "api" || subject === "editor" || subject === "readonly")
     );
   },
 };
