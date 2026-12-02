@@ -1,0 +1,142 @@
+import { test, expect } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { evaluate } from "../dist/evaluation.js";
+
+const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+const config = () => read("examples/project.json");
+const evidence = () => read("examples/correct.json");
+function cli(info, command, project, observations) {
+  const path = info.outputPath("project.json");
+  const report = info.outputPath("report.json");
+  writeFileSync(path, JSON.stringify(project));
+  const args = [command, path];
+  if (observations) {
+    const file = info.outputPath("observations.json");
+    writeFileSync(file, JSON.stringify(observations));
+    args.push(file);
+  }
+  if (["run", "replay"].includes(command)) args.push(report);
+  const process = spawnSync("node", ["dist/cli.js", ...args], {
+    encoding: "utf8",
+    timeout: 25000,
+  });
+  if (process.error) throw process.error;
+  return {
+    code: process.status,
+    stdout: process.stdout,
+    text: process.stdout + process.stderr,
+    report: existsSync(report) ? read(report) : undefined,
+  };
+}
+test("two live editor runs verify both writes on fresh fixtures", async ({}, info) => {
+  let previous;
+  for (let i = 0; i < 2; i++) {
+    const r = cli(info, "run", read("examples/editor.json"));
+    expect(r.code, r.text).toBe(0);
+    expect(r.report.runId).not.toBe(previous);
+    previous = r.report.runId;
+    expect(r.report.cases[0].checks.map((c) => [c.layer, c.outcome])).toEqual(
+      ["identity", "ui", "api", "uiState", "apiState"].map((layer) => [
+        layer,
+        "PASS",
+      ]),
+    );
+    expect(r.report.cases[0].observation.cleanup).toBe("ok");
+  }
+});
+test("live plan and run expose the missing readonly API capability", async ({}, info) => {
+  const planned = cli(info, "plan", config());
+  expect(planned.code).toBe(2);
+  expect(JSON.parse(planned.stdout)[0].missing).toContain("api");
+  const r = cli(info, "run", config());
+  expect(r.code).toBe(2);
+  expect(r.report.cases[0].checks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ layer: "api", outcome: "NOT_RUN" }),
+      expect.objectContaining({ layer: "ui", outcome: "PASS" }),
+      expect.objectContaining({ layer: "apiState", outcome: "INCONCLUSIVE" }),
+    ]),
+  );
+});
+test("unknown demo identity cannot execute dependent checks", async ({}, info) => {
+  const p = read("examples/editor.json");
+  p.identities.push("unknown");
+  p.rules[1].subject = p.suite[0].subject = "unknown";
+  const r = cli(info, "run", p);
+  expect(r.code).toBe(2);
+  expect(r.report.cases[0].checks.map((c) => c.outcome)).toEqual([
+    "INCONCLUSIVE",
+    "NOT_RUN",
+    "NOT_RUN",
+    "NOT_RUN",
+  ]);
+});
+for (const [file, code, api, state] of [
+  ["correct", 0, "PASS", "PASS"],
+  ["unauthorized-update", 1, "FAIL", "FAIL"],
+  ["denied-but-mutated", 1, "PASS", "FAIL"],
+])
+  test("replay " + file, async ({}, info) => {
+    const r = cli(info, "replay", config(), read("examples/" + file + ".json"));
+    expect(r.code).toBe(code);
+    const checks = r.report.cases[0].checks;
+    expect(checks.find((c) => c.layer === "api").outcome).toBe(api);
+    expect(checks.find((c) => c.layer === "apiState").outcome).toBe(state);
+    expect(r.report.complete).toBe(true);
+  });
+test("cleanup failure preserves a known mismatch and incompleteness", async ({}, info) => {
+  const obs = read("examples/denied-but-mutated.json");
+  obs.observations[0].cleanup = "failed";
+  const r = cli(info, "replay", config(), obs);
+  expect(r.code).toBe(1);
+  expect(r.report).toMatchObject({ failed: true, complete: false });
+  expect(r.report.cases[0].observation.cleanup).toBe("failed");
+});
+test("mismatched API identity prevents evaluation", async ({}, info) => {
+  const obs = evidence();
+  obs.observations[0].apiSubject = "editor";
+  const r = cli(info, "replay", config(), obs);
+  expect(r.code).toBe(2);
+  expect(r.report.cases[0].checks.map((c) => c.outcome)).toEqual([
+    "INCONCLUSIVE",
+    "NOT_RUN",
+    "NOT_RUN",
+    "NOT_RUN",
+  ]);
+});
+for (const [name, change, message] of [
+  ["empty suite", (p) => (p.suite = []), /suite/],
+  [
+    "conflict",
+    (p) => p.rules.push({ ...p.rules[0], id: "conflict" }),
+    /Conflicting rules/,
+  ],
+  [
+    "unknown operation",
+    (p) => p.operations.push("unknown"),
+    /Unknown operation/,
+  ],
+  [
+    "missing expectation",
+    (p) => delete p.rules[0].expect.api,
+    /Missing api expectation/,
+  ],
+  ["misspelled field", (p) => (p.environmnt = {}), /unrecognized_keys/],
+])
+  test("rejects " + name, async ({}, info) => {
+    const p = config();
+    change(p);
+    const r = cli(info, "run", p);
+    expect(r.code).toBe(2);
+    expect(r.text).toMatch(message);
+    expect(r.report).toBeUndefined();
+  });
+test("a missing observation does not erase a UI mismatch", () => {
+  const obs = evidence().observations[0];
+  obs.ui = "enabled";
+  delete obs.apiTitle;
+  const r = evaluate(config().rules[0], [], obs);
+  expect(r).toMatchObject({ failed: true, complete: false });
+  expect(r.checks.find((c) => c.layer === "ui").category).toBe("UI mismatch");
+});

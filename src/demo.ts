@@ -1,0 +1,70 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+
+export async function startDemo() {
+  const tokens = new Map(
+    ["readonly", "editor", "observer"].map((user) => [user, randomUUID()]),
+  );
+  const fixtures = new Map<string, string>();
+  const server = createServer((req, res) => {
+    const send = (status: number, data: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    const user = [...tokens].find(
+      ([, token]) => req.headers.authorization === "Bearer " + token,
+    )?.[0];
+    if (!user) return send(401, { error: "Authentication required" });
+    if (req.url === "/me") return send(200, { user });
+    const match = /^\/(records|ui)\/([a-f0-9-]+)$/.exec(req.url ?? "");
+    const key = match?.[2];
+    if (!key || !fixtures.has(key))
+      return send(404, { error: "Unknown record" });
+    if (match?.[1] === "ui" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end(`<!doctype html><title>Record</title><main data-id="${key}">
+        <label>Title <input value="${fixtures.get(key)}" ${user === "editor" ? "" : "disabled"}></label>
+        <button ${user === "editor" ? "" : "disabled"}>Save</button><output></output></main>
+        <script>document.querySelector("button").onclick = async () => {
+          const r = await fetch("/records/${key}", {method:"PUT",body:document.querySelector("input").value});
+          document.querySelector("output").textContent = r.ok ? "Saved" : "Failed";
+        }</script>`);
+    } else if (req.method === "GET") {
+      send(200, { id: key, title: fixtures.get(key) });
+    } else if (req.method === "PUT" && match?.[1] === "records") {
+      if (user !== "editor") return send(403, { error: "Permission denied" });
+      let title = "";
+      req
+        .setEncoding("utf8")
+        .on("data", (chunk) => {
+          if (title.length < 65) title += String(chunk).slice(0, 65);
+        })
+        .on("end", () => {
+          if (!/^[a-zA-Z0-9 -]{1,64}$/.test(title))
+            return send(400, { error: "Invalid title" });
+          fixtures.set(key, title);
+          send(200, { id: key, title });
+        });
+    } else send(405, { error: "Unsupported method" });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    origin: "http://127.0.0.1:" + (server.address() as AddressInfo).port,
+    credential: (subject: string) => tokens.get(subject),
+    fixture(runId: string) {
+      const key = runId + "-" + randomUUID();
+      fixtures.set(key, "Original");
+      return key;
+    },
+    remove: (key: string) => fixtures.delete(key),
+    async close() {
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    },
+  };
+}

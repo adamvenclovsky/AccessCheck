@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "observations": [
+    {
+      "caseId": "readonly/records.update",
+      "browserSubject": "readonly",
+      "apiSubject": "readonly",
+      "ui": "disabled",
+      "api": "deny",
+      "uiTitle": "original",
+      "apiTitle": "updated",
+      "cleanup": "ok"
+    },
+    {
+      "caseId": "editor/records.update",
+      "browserSubject": "editor",
+      "apiSubject": "editor",
+      "ui": "enabled",
+      "api": "allow",
+      "uiTitle": "updated",
+      "apiTitle": "updated",
+      "cleanup": "ok"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "id": "local",
+    "target": "managed-loopback-demo"
+  },
+  "identities": [
+    "readonly",
+    "editor"
+  ],
+  "operations": [
+    "records.update"
+  ],
+  "rules": [
+    {
+      "id": "readonly-update",
+      "subject": "readonly",
+      "operation": "records.update",
+      "expect": {
+        "ui": "disabled",
+        "api": "deny",
+        "state": "title_unchanged"
+      },
+      "required": [
+        "ui",
+        "api",
+        "state"
+      ]
+    },
+    {
+      "id": "editor-update",
+      "subject": "editor",
+      "operation": "records.update",
+      "expect": {
+        "ui": "enabled",
+        "api": "allow",
+        "state": "title_updated"
+      },
+      "required": [
+        "ui",
+        "api",
+        "state"
+      ]
+    }
+  ],
+  "suite": [
+    {
+      "subject": "editor",
+      "operation": "records.update"
+    }
+  ]
+}
