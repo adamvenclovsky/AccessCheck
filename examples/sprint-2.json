@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 2,
+  "environment": {
+    "id": "local",
+    "target": "managed-loopback-demo"
+  },
+  "identities": [
+    "readonly",
+    "editor"
+  ],
+  "operations": [
+    "records.update",
+    "records.archive"
+  ],
+  "rules": [
+    {
+      "id": "readonly-update",
+      "subject": "readonly",
+      "operation": "records.update",
+      "expect": {
+        "ui": "disabled",
+        "api": "deny",
+        "state": {
+          "equals": {
+            "title": "original"
+          }
+        }
+      },
+      "required": [
+        "ui",
+        "api",
+        "state"
+      ]
+    },
+    {
+      "id": "editor-update",
+      "subject": "editor",
+      "operation": "records.update",
+      "expect": {
+        "ui": "enabled",
+        "api": "allow",
+        "state": {
+          "equals": {
+            "title": "updated"
+          }
+        }
+      },
+      "required": [
+        "ui",
+        "api",
+        "state"
+      ]
+    },
+    {
+      "id": "readonly-archive",
+      "subject": "readonly",
+      "operation": "records.archive",
+      "expect": {
+        "ui": "disabled",
+        "api": "deny",
+        "state": {
+          "equals": {
+            "archived": false
+          }
+        }
+      },
+      "required": [
+        "ui",
+        "api",
+        "state"
+      ]
+    },
+    {
+      "id": "editor-archive",
+      "subject": "editor",
+      "operation": "records.archive",
+      "expect": {
+        "ui": "enabled",
+        "api": "allow",
+        "state": {
+          "equals": {
+            "archived": true
+          }
+        }
+      },
+      "required": [
+        "ui",
+        "api",
+        "state"
+      ]
+    }
+  ],
+  "suite": [
+    {
+      "subject": "readonly",
+      "operation": "records.update"
+    },
+    {
+      "subject": "editor",
+      "operation": "records.update"
+    },
+    {
+      "subject": "readonly",
+      "operation": "records.archive"
+    },
+    {
+      "subject": "editor",
+      "operation": "records.archive"
+    }
+  ]
+}

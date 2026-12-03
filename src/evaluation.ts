@@ -1,6 +1,14 @@
 import { z } from "zod";
-import { check, id, type Rule, type Check } from "./core.js";
+import { check, id, stateFields, type Rule, type Check } from "./core.js";
 
+const problems = z.enum(["Could not open browser session","Browser identity endpoint unavailable","API identity endpoint unavailable",
+  "Browser session redirected","Browser session rejected","API credential rejected",
+  "Browser identity unavailable","API identity unavailable","Browser subject mismatch","API subject mismatch",
+  "Observer credential rejected","Observer read failed","Fixture management failed","API credential missing",
+  "Observer credential missing","Fixture credential missing"]);
+export class ExecutionProblem extends Error {
+  constructor(readonly diagnostic: z.infer<typeof problems>) { super(diagnostic); }
+}
 export const observation = z.strictObject({
   caseId: z.string(),
   browserSubject: id.nullable(),
@@ -9,6 +17,12 @@ export const observation = z.strictObject({
   api: z.enum(["allow", "deny"]).optional(),
   uiTitle: z.enum(["original", "updated", "other"]).optional(),
   apiTitle: z.enum(["original", "updated", "other"]).optional(),
+  uiInitial: stateFields.optional(),
+  apiInitial: stateFields.optional(),
+  uiState: stateFields.optional(),
+  apiState: stateFields.optional(),
+  diagnostics: z.array(z.union([problems,z.enum(["UI execution or observation interrupted",
+    "API execution or observation interrupted", "Case setup or execution interrupted"])])).optional(),
   cleanup: z.enum(["ok", "failed", "unnecessary"]),
 });
 export type Observation = z.infer<typeof observation>;
@@ -20,12 +34,13 @@ type Result = {
   reason: string;
   category?: string;
 };
-export function evaluate(rule: Rule, missing: Check[], obs?: Observation) {
+export function evaluate(rule: Rule, missing: Check[], obs?: Observation, expectedSubject = rule.subject) {
   const checks: Result[] = [];
+  let stateCoverageComplete = true;
   const verified =
     !!obs &&
-    obs.browserSubject === rule.subject &&
-    obs.apiSubject === rule.subject;
+    obs.browserSubject === expectedSubject &&
+    obs.apiSubject === expectedSubject;
   checks.push({
     layer: "identity",
     outcome: verified ? "PASS" : "INCONCLUSIVE",
@@ -78,10 +93,32 @@ export function evaluate(rule: Rule, missing: Check[], obs?: Observation) {
           });
       };
       if (layer === "state") {
+        const skipState = (channel: "ui" | "api") => {
+          if (!missing.includes(channel)) return false;
+          checks.push({layer:channel + "State", outcome:"NOT_RUN", reason:"Missing " + channel + " capability"});
+          return true;
+        };
+        if (typeof rule.expect.state === "object") {
+          const expected = rule.expect.state.equals;
+          for (const name of ["uiState", "apiState"] as const) {
+            if (skipState(name === "uiState" ? "ui" : "api")) continue;
+            const fields = obs[name];
+            const entries = Object.entries(expected);
+            const mismatch = entries.some(([k,v]) => fields && Object.hasOwn(fields,k) && fields[k] !== v);
+            const available = entries.every(([k]) => fields && Object.hasOwn(fields,k));
+            if (!available) stateCoverageComplete = false;
+            const outcome = mismatch ? "FAIL" : available ? "PASS" : "INCONCLUSIVE";
+            checks.push({layer:name, outcome, reason: mismatch && !available ? "Observed fields differ and some fields are unavailable" : mismatch ? "Observed fields differ" :
+              available ? "Expected fields matched" : "Required state fields unavailable",
+              ...(outcome !== "PASS" && {category: outcome === "INCONCLUSIVE" ? "environment problem" :
+                name === "apiState" && obs.api === "deny" ? "response/state inconsistency" : "functional regression"})});
+          }
+          continue;
+        }
         const expected =
           rule.expect.state === "title_updated" ? "updated" : "original";
-        assess("uiState", obs.uiTitle, expected, "functional regression");
-        assess(
+        if (!skipState("ui")) assess("uiState", obs.uiTitle, expected, "functional regression");
+        if (!skipState("api")) assess(
           "apiState",
           obs.apiTitle,
           expected,
@@ -107,6 +144,8 @@ export function evaluate(rule: Rule, missing: Check[], obs?: Observation) {
     checks,
     complete:
       !!obs &&
+      stateCoverageComplete &&
+      !obs.diagnostics?.length &&
       obs.cleanup !== "failed" &&
       checks.every((c) =>
         ["PASS", "FAIL", "NOT_APPLICABLE"].includes(c.outcome),

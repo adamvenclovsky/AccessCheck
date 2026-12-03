@@ -2,6 +2,38 @@
 
 AccessCheck checks observed application behavior against reviewed permission rules. Sprint 1 implements a managed local demo for editor and readonly UI, API, and resulting-state checks, plus offline evaluation of supplied evidence. The broader product design follows below.
 
+## Test a running application
+
+Sprint 3 adds an external adapter for the standalone synthetic demo. Start the target in one PowerShell window. These commands assume Node.js 22.21 or later in the 22.x series.
+
+```powershell
+npm.cmd ci
+npx.cmd playwright install chromium
+npm.cmd run build
+node dist/standalone.js
+```
+
+After the ready message, run the following in a second PowerShell window in the repository root.
+
+```powershell
+node --env-file=secrets/demo.env dist/cli.js run examples/external.json results/external.json --html results/external.html
+$LASTEXITCODE
+Start-Process .\results\external.html
+```
+
+The target generates fresh local storageState files and bearer credentials in the ignored `secrets/` directory. AccessCheck reads the configured sessions, verifies each identity through Chromium and a separate API client, and uses the fixture-management and observer interfaces over HTTP. The CLI leaves the target running. Press Ctrl+C in the target window when finished. The existing managed demo still starts its own disposable target. See the [Sprint 3 handoff](docs/sprint-3.md) for configuration, verification, limitations and the CertFlow checklist.
+
+## Sprint 2
+
+The managed demo supports title updates and archiving. The four-case example checks editor and readonly access to each operation on separate browser and API fixtures. To build it and generate a self-contained HTML report alongside JSON, run the following in PowerShell after installation.
+
+```powershell
+npm.cmd run build
+node dist/cli.js run examples/sprint-2.json results/sprint-2.json --html results/sprint-2.html
+```
+
+Open `results/sprint-2.html` in a browser. Each case lists the verified subjects, required outcomes, normalized observations, cleanup and coverage gaps. Both live runs and replay accept the optional trailing `--html FILE` argument. Existing examples and the default demo continue to use version 1 rules. The four-case example uses version 2 field equality. See [Sprint 2 implementation and verification](docs/sprint-2.md).
+
 ## Install and run
 
 Use Node.js 22.21 or later in the 22.x series and npm. From the repository root:

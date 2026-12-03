@@ -16,7 +16,7 @@ All three full-suite commands and the editor-only command were executed separate
 
 Criteria A–J now have the documented coverage below, with B and C upgraded to live integration. This closes the missing fault-detection work; it does not establish production readiness or completion of the broader architecture. The demo remains bound into the runner, and general application bindings are future work.
 
-**Platform limitation:** these latest changes have not been executed on Windows. The earlier Windows baseline passed 24 tests with two POSIX skips. The updated scripts use platform-neutral Node.js launch logic, but a fresh Windows run is still required. Manual Windows console Ctrl+C remains unverified.
+**Subsequent Windows baseline (user-provided).** Typecheck and build succeeded, 26 tests passed, and the two POSIX signal tests were skipped. The correct demo and both live fault detection tests passed. Manual Windows console Ctrl+C remains unverified. This baseline predates the Sprint 2 adapter changes.
 
 ## Earlier Windows baseline and acceptance evidence
 
@@ -47,8 +47,8 @@ Test names below are in `tests/cli.spec.mjs` (CLI) and `tests/lifecycle.spec.mjs
 | Criterion | Behavior and verification | Verification status |
 |---|---|---|
 | A. Correct application | CLI, “two complete live runs verify both identities on fresh fixtures”. Each client authenticated as the selected subject. The runner verified HTTP success, record ID and original title before checking the form. Readonly controls were disabled, the API returned the specified 403 and a separate observer read the original title. Both editor fixtures changed. Ten checks passed in the full report. | Passed, live |
-| B. Unauthorized update | Lifecycle, “live unauthorized-update detects the readonly mutation and cleans up”. Actual CLI/server/Chromium: API FAIL (server authorization), API state FAIL, unaffected editor, complete report and exit 1. Replay test retained. | Passed, live on Linux; new Windows verification pending |
-| C. Denial with mutation | Lifecycle, “live denied-but-mutated detects the readonly mutation and cleans up”. Actual CLI/server/Chromium: API PASS, API state FAIL (response/state inconsistency), unaffected editor, complete report and exit 1. Replay test retained. | Passed, live on Linux; new Windows verification pending |
+| B. Unauthorized update | Lifecycle, “live unauthorized-update detects the readonly mutation and cleans up”. Actual CLI/server/Chromium: API FAIL (server authorization), API state FAIL, unaffected editor, complete report and exit 1. Replay test retained. | Passed, live on Linux and in the user-reported Windows baseline |
+| C. Denial with mutation | Lifecycle, “live denied-but-mutated detects the readonly mutation and cleans up”. Actual CLI/server/Chromium: API PASS, API state FAIL (response/state inconsistency), unaffected editor, complete report and exit 1. Replay test retained. | Passed, live on Linux and in the user-reported Windows baseline |
 | D. Invalid authentication | CLI, “unknown demo identity cannot execute dependent checks”. Identity was INCONCLUSIVE, dependent checks were NOT_RUN and the CLI exited 2. | Passed, live |
 | E. Missing capability | CLI, “live plan and run expose the missing API capability”. The unbound subject also lacks credentials. The separate unit test “missing required capability prevents PASS even with matching evidence” isolates the capability prerequisite. | Passed, live and unit |
 | F. Conflicting rules | CLI, “rejects conflict”. Planning rejected conflicting rules before application startup, with exit 2. | Passed, CLI integration |

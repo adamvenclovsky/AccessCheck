@@ -1,179 +1,73 @@
-import {
-  chromium,
-  request,
-  type BrowserContext,
-  type APIRequestContext,
-  type Browser,
-  type BrowserServer,
-} from "@playwright/test";
-import { startDemo } from "./demo.js";
-import type { Observation } from "./evaluation.js";
+import type { ApplicationAdapter, CaseSession, PlannedCase } from "./adapter-sdk.js";
+import { ExecutionProblem, type Observation } from "./evaluation.js";
 
-import type { PlannedCase } from "./adapter-sdk.js";
-import { demoAdapter } from "./demo-adapter.js";
-
-export async function collect(
-  subjects: PlannedCase[],
-  runId: string,
-  record: (observation: Observation) => void,
-  signal: AbortSignal,
-) {
-  const demo = await startDemo();
-  let browser: Browser | undefined;
-  let server: BrowserServer | undefined;
-  const cancel = () => {
-    void browser
-      ?.close()
-      .catch(() => process.stderr.write("Browser shutdown failed\n"));
-  };
-  signal.addEventListener("abort", cancel);
+export async function collect(adapter: ApplicationAdapter, cases: PlannedCase[], runId: string,
+  record: (observation: Observation) => void, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const environment = await adapter.open(runId, signal);
   try {
-    server = await chromium.launchServer({
-      host: "127.0.0.1", timeout: 15000, handleSIGINT: false, handleSIGTERM: false,
-      // Optional local/CI override; the default remains Playwright's browser.
-      executablePath: process.env.ACCESSCHECK_CHROMIUM_EXECUTABLE_PATH || undefined,
-    });
-    process.send?.({event:"browser", pid:server.process().pid});
-    browser = await chromium.connect(server.wsEndpoint());
-    for (const {
-      caseId,
-      rule: { subject, operation, required },
-    } of subjects) {
+    for (const {caseId, rule, missing, expectedSubject = rule.subject} of cases) {
       signal.throwIfAborted();
-      const obs: Observation = {
-        caseId,
-        browserSubject: null,
-        apiSubject: null,
-        cleanup: "unnecessary",
-      };
+      const obs: Observation = {caseId, browserSubject:null, apiSubject:null, cleanup:"unnecessary"};
       record(obs);
-      const contexts: (BrowserContext | APIRequestContext)[] = [];
-      const fixtures: string[] = [];
-      const headers = (id: string, client: "api" | "browser" | "observer") => ({
-        Authorization: "Bearer " + (demo.credential(id, client) ?? "invalid"),
-      });
-      const apiClient = async (id: string, clientKind: "observer" | "api" = "api") => {
-        const client = await request.newContext({
-          baseURL: demo.origin,
-          extraHTTPHeaders: headers(id, clientKind),
-          timeout: 5000,
-          maxRedirects: 0,
-        });
-        contexts.push(client);
-        return client;
-      };
+      const note = (message: NonNullable<Observation["diagnostics"]>[number]) =>
+        (obs.diagnostics ??= []).push(message);
+      let session: CaseSession | undefined;
       try {
-        const ui = await browser.newContext({
-          baseURL: demo.origin,
-          extraHTTPHeaders: headers(subject, "browser"),
-        });
-        contexts.push(ui);
-        ui.setDefaultTimeout(5000);
-        const api = await apiClient(subject);
-        const page = await ui.newPage();
-        const me = await page.goto("/me");
-        if (me?.status() === 200) obs.browserSubject = (await me.json()).user;
-        const identity = await api.get("/me");
-        if (identity.status() === 200)
-          obs.apiSubject = (await identity.json()).user;
-        if (obs.browserSubject !== subject || obs.apiSubject !== subject)
-          continue;
-        const observer = await apiClient("observer", "observer");
-        const observe = async (key: string) => {
-          const response = await observer.get("/records/" + key);
-          if (response.status() !== 200)
-            throw Error("Observer could not read fixture");
-          const data = await response.json();
-          if (data.id !== key) throw Error("Observer read wrong fixture");
-          return data.title === "Original"
-            ? "original"
-            : data.title === "Updated"
-              ? "updated"
-              : "other";
-        };
-        if (required.includes("ui") || required.includes("state")) {
-          try {
-            const key = demo.fixture(runId);
-            fixtures.push(key);
-            if ((await observe(key)) !== "original")
-              throw Error("Invalid initial state");
-            const loaded = await page.goto("/ui/" + key);
-            const main = page.locator("main");
-            if (
-              loaded?.status() === 200 &&
-              (await main.getAttribute("data-id")) === key &&
-              (await main.getByLabel("Title").inputValue()) === "Original"
-            ) {
-              const button = main.getByRole("button", { name: "Save" });
-              const editable = await main.getByLabel("Title").isEditable();
-              if (editable && (await button.isEnabled())) obs.ui = "enabled";
-              if (!editable && (await button.isDisabled())) obs.ui = "disabled";
-              if (subject === "editor" && obs.ui === "enabled") {
-                await main.getByLabel("Title").fill("Updated");
-                signal.throwIfAborted();
-                await button.click();
-                await main
-                  .locator("output")
-                  .filter({ hasText: /^(Saved|Failed)$/ })
-                  .waitFor();
-              }
-              obs.uiTitle = await observe(key);
-            }
-          } catch {
-            process.stderr.write("UI observation interrupted\n");
-          }
-        }
-        signal.throwIfAborted();
-        if (
-          (required.includes("api") || required.includes("state")) &&
-          demoAdapter.supports(subject, operation, "api")
-        ) {
-          const apiKey = demo.fixture(runId);
-          fixtures.push(apiKey);
-          if ((await observe(apiKey)) !== "original")
-            throw Error("Invalid API fixture");
+        session = environment.session(rule.subject, rule.operation);
+        for (const channel of ["browser","api"] as const) {
           signal.throwIfAborted();
+          const field = channel === "browser" ? "browserSubject" : "apiSubject";
           try {
-            const response = await api.put("/records/" + apiKey, {
-              data: "Updated",
-              maxRetries: 0,
-            });
-            const data = await response.json();
-            if (
-              response.status() === 200 &&
-              data.id === apiKey &&
-              data.title === "Updated"
-            )
-              obs.api = "allow";
-            if (response.status() === 403 && data.error === "Permission denied")
-              obs.api = "deny";
-          } finally {
-            obs.apiTitle = await observe(apiKey);
+            obs[field] = await session[field]();
+            if (obs[field] === expectedSubject) continue;
+            if (obs[field]) {
+              note(channel === "browser" ? "Browser subject mismatch" : "API subject mismatch");
+              continue;
+            }
+          } catch (error) {
+            if (error instanceof ExecutionProblem) { note(error.diagnostic); continue; }
+          }
+          note(channel === "browser" ? "Browser identity unavailable" : "API identity unavailable");
+        }
+        if (obs.browserSubject !== expectedSubject || obs.apiSubject !== expectedSubject) continue;
+        const needsState = rule.required.includes("state") && !missing.includes("state");
+        for (const channel of ["ui","api"] as const) {
+          signal.throwIfAborted();
+          if ((!rule.required.includes(channel) && !needsState) ||
+              missing.includes(channel) || !adapter.supports(rule.subject, rule.operation, channel)) continue;
+          try {
+            const fixture = await session.createFixture();
+            obs[channel === "ui" ? "uiInitial" : "apiInitial"] = fixture.initial;
+            signal.throwIfAborted();
+            if (channel === "ui") {
+              obs.ui = await fixture.inspectUI();
+              if (!obs.ui) throw Error();
+              signal.throwIfAborted();
+              if (obs.ui === "enabled") await fixture.actUI();
+              if (needsState) obs.uiState = await fixture.observe();
+            } else {
+              obs.api = await fixture.requestAPI();
+              if (!obs.api) note("API execution or observation interrupted");
+              if (needsState) obs.apiState = await fixture.observe();
+            }
+          } catch (error) {
+            note(error instanceof ExecutionProblem ? error.diagnostic : channel === "ui" ? "UI execution or observation interrupted" :
+              "API execution or observation interrupted");
           }
         }
       } catch {
-        process.stderr.write(
-          "Case execution interrupted; available observations retained\n",
-        );
+        note("Case setup or execution interrupted");
       } finally {
-        const closed = await Promise.allSettled(
-          contexts.map((ctx) =>
-            "dispose" in ctx ? ctx.dispose() : ctx.close(),
-          ),
-        );
-        const removed = fixtures.map((key) => demo.remove(key));
-        obs.cleanup =
-          closed.some((c) => c.status === "rejected") || removed.includes(false)
-            ? "failed"
-            : "ok";
+        try {
+          if (session) obs.cleanup = await session.close() ? "ok" : "failed";
+        } catch {
+          obs.cleanup = "failed";
+        }
+        adapter.legacyEvidence?.(rule.operation, obs);
       }
     }
   } finally {
-    signal.removeEventListener("abort", cancel);
-    try {
-      await browser?.close();
-    } finally {
-      try { await server?.close(); } finally { await demo.close(); }
-    }
+    await environment.close();
   }
 }

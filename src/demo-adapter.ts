@@ -1,12 +1,16 @@
-import type { AdapterCapabilities } from "./adapter-sdk.js";
+import { bindDemo } from "./demo-client.js";
+import { startDemo } from "./demo.js";
 
-export const demoAdapter: AdapterCapabilities = {
-  version: "0.1.0",
-  operations: new Map([["records.update", ["ui", "api", "state"]]]),
-  supports(subject, operation, check) {
-    return (
-      operation === "records.update" &&
-      (check !== "api" || subject === "editor" || subject === "readonly")
-    );
-  },
-};
+export const demoAdapter = bindDemo(async () => {
+  const demo = await startDemo();
+  return {
+    origin: demo.origin,
+    browserOptions: subject => ({extraHTTPHeaders:{
+      Authorization:"Bearer " + (demo.credential(subject,"browser") ?? "invalid"),
+    }}),
+    token: (subject, kind) => demo.credential(subject,kind) ?? "invalid",
+    create: async key => { demo.fixture(key); },
+    remove: async key => demo.remove(key),
+    close: demo.close,
+  };
+}, subject => subject === "editor" || subject === "readonly");
