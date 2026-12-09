@@ -70,7 +70,7 @@ The first version uses explicit conditions such as `same_namespace`, `other_name
 
 ### Example rule
 
-The YAML below illustrates the intended format. The schema is provisional, and the example makes no assumptions about confirmed CertFlow roles or endpoints.
+The YAML below illustrates the intended format. The schema is provisional, and the example makes no assumptions about application-specific roles or endpoints.
 
 ```yaml
 schemaVersion: 1
@@ -178,9 +178,9 @@ The dashboard covers projects and environments, identities and scopes, the opera
 
 The local HTTP layer can validate configurations, preview plans, start and cancel runs, and report status. By default it listens only on the loopback address, verifies request origins, and protects state-changing operations. A token for the application under test cannot authenticate a user to the dashboard. A shared network deployment requires its own access controls beyond those of the local editor.
 
-## 9. CertFlow integration
+## 9. application integration
 
-CertFlow will have a dedicated adapter. The following areas are candidates for mapping against the actual documentation and approved permissions. Specific roles and endpoints still need verification.
+An application with custom execution requirements can use a dedicated adapter. The following areas are candidates for mapping against the actual documentation and approved permissions. Specific roles and endpoints still need verification.
 
 | Area | Example checks | Notes |
 |---|---|---|
@@ -222,7 +222,7 @@ The core has no dependency on a specific adapter. Adapters use the SDK. The runn
 
 **B — Usable core.** Add multiple identities and operations, resource relationships, the fixture lifecycle, positive and negative cases, bounded concurrency, and an HTML report. This phase is complete when repeated runs leave each other’s data intact and failed prerequisites cannot produce a false pass.
 
-**C — Real application integration.** Map actual CertFlow rules, verify accounts and access paths, and gradually add relevant operations. Keep the demo available for testing known defects in isolation. Testing needs and available data determine the number of cases, without the previous arbitrary limit.
+**C — Real application integration.** Map application rules, verify accounts and access paths, and gradually add relevant operations. Keep the demo available for testing known defects in isolation. Testing needs and available data determine the number of cases, without the previous arbitrary limit.
 
 **D — Advanced workflows.** Add namespace and ownership scenarios, asynchronous jobs, time-limited observation, and controlled cleanup. Ground each extension in a concrete scenario.
 

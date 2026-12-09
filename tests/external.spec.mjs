@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { fork, spawnSync } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
-import { parseEnv } from "node:util";
+import { parseEnv, promisify } from "node:util";
 
 const json = path => JSON.parse(readFileSync(path,"utf8"));
+const exec = promisify(execFile);
 async function standalone(info, scenario, pause = false) {
   const target = fork("dist/standalone.js",["0",info.outputDir],{
     silent:true,execArgv:[],env:{...process.env,ACCESSCHECK_DEMO_MODE:"correct",ACCESSCHECK_TEST_PAUSE:pause ? "1" : ""},
@@ -24,18 +25,21 @@ async function standalone(info, scenario, pause = false) {
     config.environment.baseURL = ready.origin;
     for (const [subject,profile] of Object.entries(config.environment.profiles))
       profile.storageState = subject + ".json";
-    function run() {
+    async function run() {
       const file = info.outputPath("project.json");
       writeFileSync(file,JSON.stringify(config));
       const report = info.outputPath("report.json");
       const html = info.outputPath("report.html");
-      const cli = spawnSync(process.execPath,["dist/cli.js","run",file,report,"--html",html],{
+      // Keep HTTP connection-close events and fixture IPC flowing while Chromium runs.
+      const cli = await exec(process.execPath,["dist/cli.js","run",file,report,"--html",html],{
         encoding:"utf8",timeout:20000,env:{...process.env,...env},
+      }).catch(error => {
+        if (error.code !== 1 && error.code !== 2) throw error;
+        return error;
       });
-      if (cli.error) throw cli.error;
       const outputs = cli.stdout + cli.stderr + readFileSync(report,"utf8") + readFileSync(html,"utf8");
       expect(Object.values(env).some(secret => secret && outputs.includes(secret))).toBe(false);
-      return {code:cli.status,report:json(report)};
+      return {code:cli.code ?? 0,report:json(report)};
     }
     await scenario({config,env,origin:ready.origin,run,fixtures,target});
   } finally {
@@ -62,7 +66,7 @@ test("external Chromium and HTTP suite cleans only its fixtures and leaves the t
     profiles.writer = profiles.editor;
     delete profiles.editor;
     for (const row of [...config.rules,...config.suite]) if (row.subject === "editor") row.subject = "writer";
-    const {code,report} = run();
+    const {code,report} = await run();
     expect(code).toBe(0);
     expect(report).toMatchObject({mode:"run",complete:true,failed:false});
     expect(report.cases).toHaveLength(4);
@@ -93,7 +97,7 @@ for (const [name,change,reason] of [
   const summary = await standalone(info,async ({config,env,run}) => {
     config.suite = [{subject:"editor",operation:"records.update"}];
     change(config,env,info);
-    const {code,report} = run();
+    const {code,report} = await run();
     expect(code).toBe(2);
     expect(report).toMatchObject({failed:false,complete:false});
     expect(report.cases[0].observation.diagnostics).toContain(reason);

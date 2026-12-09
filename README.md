@@ -2,6 +2,10 @@
 
 AccessCheck checks observed application behavior against reviewed permission rules. Sprint 1 implements a managed local demo for editor and readonly UI, API, and resulting-state checks, plus offline evaluation of supplied evidence. The broader product design follows below.
 
+## Observe a configured application
+
+AccessCheck is an independent permission regression testing project. Version 3 supports browser-only observations of prepared objects using tester-supplied configuration and authenticated sessions. Start with the [fictional document example and onboarding guide](docs/ui-observation.md). The [implementation handoff](docs/ui-observation-handoff.md) records verification and limitations.
+
 ## Test a running application
 
 Sprint 3 adds an external adapter for the standalone synthetic demo. Start the target in one PowerShell window. These commands assume Node.js 22.21 or later in the 22.x series.
@@ -21,7 +25,7 @@ $LASTEXITCODE
 Start-Process .\results\external.html
 ```
 
-The target generates fresh local storageState files and bearer credentials in the ignored `secrets/` directory. AccessCheck reads the configured sessions, verifies each identity through Chromium and a separate API client, and uses the fixture-management and observer interfaces over HTTP. The CLI leaves the target running. Press Ctrl+C in the target window when finished. The existing managed demo still starts its own disposable target. See the [Sprint 3 handoff](docs/sprint-3.md) for configuration, verification, limitations and the CertFlow checklist.
+The target generates fresh local storageState files and bearer credentials in the ignored `secrets/` directory. AccessCheck reads the configured sessions, verifies each identity through Chromium and a separate API client, and uses the fixture-management and observer interfaces over HTTP. The CLI leaves the target running. Press Ctrl+C in the target window when finished. The existing managed demo still starts its own disposable target. See the [Sprint 3 handoff](docs/sprint-3.md) for configuration, verification, limitations and the application onboarding checklist.
 
 ## Sprint 2
 
@@ -154,7 +158,7 @@ AccessCheck's proposed contribution is a QA workflow built on these existing tec
 
 ## Application integrations
 
-A synthetic demo application will exercise the reusable engine and known failure cases. A separate adapter can then connect an internal product such as CertFlow. Its exact permissions, endpoints, authentication mechanisms, and allowed test operations must be verified during integration.
+A synthetic demo application will exercise the reusable engine and known failure cases. A separate adapter can then connect another application. Its exact permissions, endpoints, authentication mechanisms, and allowed test operations must be verified during integration.
 
 Company-specific adapters, credentials, internal URLs, and reports can remain in a private repository. The public core and demo do not need access to company systems.
 

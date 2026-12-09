@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { UIResult } from "./ui-observation.js";
 import { check, id, stateFields, type Rule, type Check } from "./core.js";
 
 const problems = z.enum(["Could not open browser session","Browser identity endpoint unavailable","API identity endpoint unavailable",
@@ -25,7 +26,7 @@ export const observation = z.strictObject({
     "API execution or observation interrupted", "Case setup or execution interrupted"])])).optional(),
   cleanup: z.enum(["ok", "failed", "unnecessary"]),
 });
-export type Observation = z.infer<typeof observation>;
+export type Observation = z.infer<typeof observation> & { uiChecks?: UIResult[] };
 export type Outcome =
   "PASS" | "FAIL" | "INCONCLUSIVE" | "NOT_RUN" | "NOT_APPLICABLE";
 type Result = {
@@ -34,6 +35,12 @@ type Result = {
   reason: string;
   category?: string;
 };
+export function summarizeChecks(checks: {outcome:Outcome}[], evidenceComplete = true) {
+  return {
+    complete:evidenceComplete && checks.every(c => ["PASS","FAIL","NOT_APPLICABLE"].includes(c.outcome)),
+    failed:checks.some(c => c.outcome === "FAIL"),
+  };
+}
 export function evaluate(rule: Rule, missing: Check[], obs?: Observation, expectedSubject = rule.subject) {
   const checks: Result[] = [];
   let stateCoverageComplete = true;
@@ -142,14 +149,6 @@ export function evaluate(rule: Rule, missing: Check[], obs?: Observation, expect
   }
   return {
     checks,
-    complete:
-      !!obs &&
-      stateCoverageComplete &&
-      !obs.diagnostics?.length &&
-      obs.cleanup !== "failed" &&
-      checks.every((c) =>
-        ["PASS", "FAIL", "NOT_APPLICABLE"].includes(c.outcome),
-      ),
-    failed: checks.some((c) => c.outcome === "FAIL"),
+    ...summarizeChecks(checks, !!obs && stateCoverageComplete && !obs.diagnostics?.length && obs.cleanup !== "failed"),
   };
 }

@@ -10,6 +10,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && playwright test",
+    "certflow:pilot": "npm run build && node --env-file-if-exists=secrets/certflow.env scripts/certflow-pilot.mjs",
     "demo": "npm run build && node scripts/demo.mjs correct",
     "demo:editor": "npm run build && node dist/cli.js run examples/editor.json results/editor.json",
     "demo:unauthorized-update": "npm run build && node scripts/demo.mjs unauthorized-update",

@@ -45,9 +45,9 @@ The two-window workflow above returned exit 0. JSON and HTML for run `e8f03eb4-5
 
 The unfiltered Windows suite covers the managed workflow, both existing live fault regressions and standalone HTTP/Chromium execution. Standalone tests exercise update and archive on both channels, logical identity aliases, independent credential substitution, missing credentials, expired browser authentication, observer and manager authentication failure, target unavailability and cancellation. The happy path checks the server after CLI exit, checks all eight owned record IDs for deletion and reads back a record created before the run. The server's mutation counter independently checks that identity failures sent zero mutation requests.
 
-The Sprint 2 handoff distinguishes the project owner's earlier 32-pass Windows run from Sprint 3 verification. POSIX signal delivery requires a POSIX host. Windows automated cancellation uses IPC. The external adapter implements only the fixed synthetic demo contract. It has no interactive login, automatic session refresh, generic HTTP scripting, durable data store or CertFlow binding.
+The Sprint 2 handoff distinguishes the project owner's earlier 32-pass Windows run from Sprint 3 verification. POSIX signal delivery requires a POSIX host. Windows automated cancellation uses IPC. The external adapter implements only the fixed synthetic demo contract. It has no interactive login, automatic session refresh, generic HTTP scripting, durable data store or generic application binding.
 
-## CertFlow integration checklist
+## application integration checklist
 
 Obtain these details from the responsible product and QA owners for an approved test environment:
 

@@ -2,12 +2,14 @@ import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { plan, project } from "./core.js";
-import { evaluate, observation, type Observation } from "./evaluation.js";
+import { evaluate, observation, summarizeChecks, type Observation } from "./evaluation.js";
 import { externalAdapter } from "./external-adapter.js";
 import { demoAdapter } from "./demo-adapter.js";
 import { resolve } from "node:path";
 import { renderHTML } from "./html.js";
-import { collect } from "./runner.js";
+import { executePlan, type ExecutionPlan } from "./runner.js";
+import { uiProject, observationPlan } from "./ui-project.js";
+import { observationResults } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
 
 async function main() {
@@ -38,14 +40,26 @@ async function main() {
   )
     throw Error("Invalid arguments. Use --help.");
   const raw = await readFile(path, "utf8");
-  const config = project.parse(JSON.parse(raw));
-  const adapter = config.environment.target === "external-demo" ? externalAdapter(config.environment,path) : demoAdapter;
-  const planned = plan(config, adapter.operations);
+  const parsed = JSON.parse(raw);
+  const config = parsed?.schemaVersion === 3 ? uiProject.parse(parsed) : project.parse(parsed);
+  let execution: ExecutionPlan;
+  let adapterVersion: string;
+  if (config.schemaVersion === 3) {
+    if (command === "replay") throw Error("Version 3 supports validate, plan and run");
+    execution = {mode:"observe",project:config,path,cases:observationPlan(config)};
+    adapterVersion = "browser-observation/1";
+  } else {
+    const adapter = config.environment.target === "external-demo" ? externalAdapter(config.environment,path) : demoAdapter;
+    execution = {mode:"execute",adapter,cases:plan(config,adapter.operations)};
+    adapterVersion = adapter.version;
+  }
+  const planned = execution.cases;
   const output = command === "run" ? arg! : extra!;
   if (html && resolve(output).toLowerCase() === resolve(html).toLowerCase())
     throw Error("Choose separate JSON and HTML report paths");
-  if (command !== "replay") {
-    for (const c of planned) {
+  if (command !== "replay" && execution.mode === "execute") {
+    const adapter = execution.adapter;
+    for (const c of execution.cases) {
       const dependencies = new Set(c.rule.required);
       if (dependencies.has("state")) {
         dependencies.add("ui");
@@ -62,7 +76,7 @@ async function main() {
     }
   }
   if (command === "validate" || command === "plan") {
-    console.log(JSON.stringify(planned, null, 2));
+    console.log(JSON.stringify(planned.map(c => ({...c,mode:execution.mode})), null, 2));
     return planned.some((c) => c.missing.length) ? 2 : 0;
   }
   const runId = randomUUID();
@@ -77,9 +91,8 @@ async function main() {
   process.once("SIGTERM", stop);
   try {
     if (command === "run") {
-      await collect(
-        adapter,
-        planned,
+      await executePlan(
+        execution,
         runId,
         (obs) => evidence.set(obs.caseId, obs),
         abort.signal,
@@ -111,8 +124,14 @@ async function main() {
   if (abort.signal.aborted) error = "Run interrupted";
   const cases = planned.map(({ caseId, rule, missing, expectedSubject }) => {
     const obs = evidence.get(caseId);
+    if (execution.mode === "observe") {
+      const selected = execution.cases.find(c => c.caseId === caseId)!;
+      const checks = obs?.uiChecks ?? observationResults(selected);
+      return {...selected, observation:obs, checks,...summarizeChecks(checks)};
+    }
     return {
       caseId,
+      mode:"execute",
       rule,
       expectedSubject,
       observation: obs,
@@ -129,7 +148,7 @@ async function main() {
     mode: command,
     environment: {id:config.environment.id,target:config.environment.target},
     rulesHash: createHash("sha256").update(raw).digest("hex"),
-    adapterVersion: adapter.version,
+    adapterVersion,
     startedAt: new Date(started).toISOString(),
     durationMs: Date.now() - started,
     cases,
@@ -180,7 +199,7 @@ main()
                   ": " +
                   (i.code === "too_small" && i.path.join(".") === "suite"
                     ? "Empty suite"
-                    : i.code),
+                    : i.code === "custom" ? i.message : i.code),
               )
               .join("\n")
           : err instanceof Error

@@ -2,6 +2,9 @@ import type { Rule } from "./core.js";
 import type { Observation, evaluate } from "./evaluation.js";
 
 type Case = ReturnType<typeof evaluate> & {
+  caseId?: string;
+  mode?: string;
+  fixture?: string;
   rule: Rule;
   expectedSubject?: string;
   observation?: Observation;
@@ -38,13 +41,16 @@ function caseSection(c: Case) {
     state: [expect.state, undefined],
   };
   const rows = c.checks.map(check => {
-    const [expected, observed] = evidence[check.layer] ?? [];
-    return `<tr><th scope="row">${escape(check.layer)}</th><td><strong>${escape(check.outcome)}</strong></td>
-<td>${display(expected)}</td><td>${display(observed)}</td><td>${escape(check.reason)}
+    const detail = c.mode === "observe" && "expected" in check ? check as import("./ui-observation.js").UIResult : undefined;
+    const [expected, observed] = detail ? [detail.expected,detail.observed] : evidence[check.layer] ?? [];
+    const step = detail?.step;
+    const binding = step ? `<br>${display(step.purpose)} · Profile ${display(step.profile)} · Screen ${display(step.screen)} · Context ${display(step.expectedContext)}${step.expectedObject ? " · Object " + display(step.expectedObject) : ""}` : "";
+    return `<tr><th scope="row">${detail ? escape(detail.group) + " · " : ""}${escape(check.layer)}</th><td><strong>${escape(check.outcome)}</strong></td>
+<td>${display(expected)}</td><td>${display(observed)}</td><td>${escape(check.reason)}${binding}${detail?.observedAt ? "<br>" + display(detail.observedAt) : ""}
 ${check.category ? "(" + escape(check.category) + ")" : ""}</td></tr>`;
   }).join("");
   return `<section><h2>${escape(subject)} · ${escape(operation)}</h2>
-<p>Rule <code>${escape(c.rule.id)}</code> · Coverage <b>${c.complete ? "complete" : "incomplete"}</b>
+<p>Rule <code>${escape(c.rule.id)}</code>${c.mode === "observe" ? " · Observe UI · Fixture " + display(c.fixture) : ""} · Coverage <b>${c.complete ? "complete" : "incomplete"}</b>
  · Cleanup <b>${display(obs?.cleanup)}</b></p>
 ${obs?.uiInitial || obs?.apiInitial ? "<p>Observed initial state &middot; UI " + display(obs.uiInitial) + " &middot; API " + display(obs.apiInitial) + "</p>" : ""}
 <table><thead><tr><th>Check</th><th>Result</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr></thead>
