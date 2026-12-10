@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 3,
+  "environment": {
+    "id": "reading-room",
+    "target": "browser-observation",
+    "baseURL": "http://127.0.0.1:4175"
+  },
+  "profiles": [
+    {
+      "id": "editor",
+      "expectedIdentity": "Morgan Vale",
+      "storageState": "../results/observation-sessions/editor.json"
+    },
+    {
+      "id": "viewer",
+      "expectedIdentity": "Rae Finch",
+      "storageState": "../results/observation-sessions/viewer.json"
+    }
+  ],
+  "screens": [
+    {
+      "id": "document",
+      "containers": [
+        {
+          "id": "account",
+          "locator": {
+            "by": "testId",
+            "testId": "account"
+          }
+        },
+        {
+          "id": "detail",
+          "locator": {
+            "by": "role",
+            "role": "main",
+            "name": "Document"
+          }
+        }
+      ],
+      "elements": [
+        {
+          "id": "subject",
+          "within": "account",
+          "locator": {
+            "by": "testId",
+            "testId": "subject"
+          }
+        },
+        {
+          "id": "workspace",
+          "within": "account",
+          "locator": {
+            "by": "testId",
+            "testId": "workspace"
+          }
+        },
+        {
+          "id": "heading",
+          "within": "detail",
+          "locator": {
+            "by": "role",
+            "role": "heading",
+            "name": "Spring index"
+          }
+        },
+        {
+          "id": "key",
+          "within": "detail",
+          "locator": {
+            "by": "testId",
+            "testId": "key"
+          }
+        },
+        {
+          "id": "stage",
+          "within": "detail",
+          "locator": {
+            "by": "testId",
+            "testId": "stage"
+          }
+        },
+        {
+          "id": "action",
+          "within": "detail",
+          "locator": {
+            "by": "role",
+            "role": "button",
+            "name": "Archive"
+          }
+        },
+        {
+          "id": "tip",
+          "within": "detail",
+          "locator": {
+            "by": "testId",
+            "testId": "advice"
+          }
+        },
+        {
+          "id": "title",
+          "within": "detail",
+          "locator": {
+            "by": "label",
+            "label": "Title"
+          }
+        },
+        {
+          "id": "retired",
+          "within": "detail",
+          "locator": {
+            "by": "testId",
+            "testId": "retired"
+          }
+        },
+        {
+          "id": "unavailable",
+          "within": "detail",
+          "locator": {
+            "by": "testId",
+            "testId": "unavailable"
+          }
+        }
+      ],
+      "identity": "subject",
+      "ready": "heading",
+      "object": "key",
+      "context": "workspace"
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "draft",
+      "screen": "document",
+      "path": "/documents/7",
+      "objectText": "D-7",
+      "contextText": "Field notes",
+      "preconditions": [
+        {
+          "element": "stage",
+          "equals": "Draft"
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "editor-draft",
+      "mode": "observe",
+      "profile": "editor",
+      "fixture": "draft",
+      "operation": "documents.archive",
+      "assertions": [
+        {
+          "element": "action",
+          "check": "enabled"
+        }
+      ]
+    },
+    {
+      "id": "viewer-draft",
+      "mode": "observe",
+      "profile": "viewer",
+      "fixture": "draft",
+      "operation": "documents.archive",
+      "assertions": [
+        {
+          "element": "action",
+          "check": "disabled"
+        },
+        {
+          "element": "action",
+          "check": "tooltip",
+          "tooltip": "tip",
+          "equals": "Editing permission required."
+        }
+      ]
+    }
+  ],
+  "suite": [
+    "editor-draft",
+    "viewer-draft"
+  ]
+}
