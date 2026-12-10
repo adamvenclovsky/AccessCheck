@@ -11,9 +11,44 @@ import { executePlan, type ExecutionPlan } from "./runner.js";
 import { uiProject, observationPlan } from "./ui-project.js";
 import { observationResults } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
+import { doctor } from "./doctor.js";
+import { onboard } from "./onboard.js";
+import { terminalIO } from "./onboard-input.js";
 
-async function main() {
-  const args = process.argv.slice(2);
+async function cancellable(action:(signal:AbortSignal)=>Promise<number>) {
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  const ipc = (message:unknown) => { if (message === "cancel") stop(); };
+  if (process.send) process.on("message",ipc);
+  process.on("SIGINT",stop);
+  process.on("SIGTERM",stop);
+  try { return await action(abort.signal); }
+  finally {
+    process.removeListener("message",ipc);
+    process.removeListener("SIGINT",stop);
+    process.removeListener("SIGTERM",stop);
+  }
+}
+
+async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal):Promise<number> {
+  if (args[0] === "onboard") {
+    if (args.length !== 1) throw Error("Usage: node dist/cli.js onboard");
+    if (!process.stdin.isTTY || !process.stdout.isTTY)
+      throw Error("Onboard needs an interactive terminal on stdin and stdout. Start node dist/cli.js onboard directly.");
+    return cancellable(async signal => {
+      const terminal = terminalIO(signal);
+      try {
+        return await onboard(terminal.io,terminal.signal,(path,json,html) =>
+          main(["run",path,json,"--html",html],terminal.signal));
+      } finally { terminal.close(); }
+    });
+  }
+  if (args[0] === "doctor") {
+    const [,path,option] = args;
+    if (!path || args.length > 3 || (option !== undefined && option !== "--json"))
+      throw Error("Usage: node dist/cli.js doctor PROJECT [--json]");
+    return cancellable(signal => doctor(path,option === "--json",signal));
+  }
   if (args.at(-1) === "--html") throw Error("Missing HTML report path");
   let html: string | undefined;
   if (args.at(-2) === "--html" && ["run","replay"].includes(args[0] ?? "")) {
@@ -24,7 +59,7 @@ async function main() {
   const [command, path, arg, extra, ...rest] = args;
   if (!command || command === "--help") {
     console.log(
-      "accesscheck validate|plan PROJECT\naccesscheck run PROJECT REPORT [--html FILE]\naccesscheck replay PROJECT EVIDENCE REPORT [--html FILE]",
+      "node dist/cli.js onboard\nnode dist/cli.js doctor PROJECT [--json]\nnode dist/cli.js validate PROJECT\nnode dist/cli.js plan PROJECT\nnode dist/cli.js run PROJECT REPORT [--html FILE]\nnode dist/cli.js replay PROJECT EVIDENCE REPORT [--html FILE]",
     );
     return 0;
   }
@@ -84,6 +119,7 @@ async function main() {
   const evidence = new Map<string, Observation>();
   let error: string | undefined;
   const abort = new AbortController();
+  const signal = onboardingSignal ? AbortSignal.any([onboardingSignal,abort.signal]) : abort.signal;
   const stop = () => abort.abort();
   const ipcStop = (message: unknown) => { if (message === "cancel") stop(); };
   if (process.send) process.on("message", ipcStop);
@@ -95,7 +131,7 @@ async function main() {
         execution,
         runId,
         (obs) => evidence.set(obs.caseId, obs),
-        abort.signal,
+        signal,
       );
     } else {
       const file = z
@@ -121,7 +157,7 @@ async function main() {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
   }
-  if (abort.signal.aborted) error = "Run interrupted";
+  if (signal.aborted) error = "Run interrupted";
   const cases = planned.map(({ caseId, rule, missing, expectedSubject }) => {
     const obs = evidence.get(caseId);
     if (execution.mode === "observe") {
@@ -157,14 +193,14 @@ async function main() {
     failed,
   };
   try {
-    await save(output, report);
+    await save(output, report, Boolean(onboardingSignal));
   } catch {
     console.error("Report write failed. Demonstrated mismatch: " + failed);
     return failed ? 1 : 2;
   }
   if (html) {
     try {
-      await saveText(html, renderHTML(report));
+      await saveText(html, renderHTML(report), Boolean(onboardingSignal));
     } catch {
       console.error("HTML report write failed. Demonstrated mismatch: " + failed);
       return failed ? 1 : 2;

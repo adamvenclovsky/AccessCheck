@@ -50,6 +50,8 @@ flowchart TD
 
 **Reporting.** Reports bring together expectations, observations, and evidence. The editor uses the same core evaluation logic as the CLI.
 
+**Version 3 onboarding and diagnostics.** `onboard` uses a versioned private draft and an input interface shared by the terminal and integration tests. It captures isolated Playwright session files, assists with scoped locator entry, validates the completed project and invokes the CLI's existing observation plan and run. It updates session references in existing version 3 projects after verification and confirmation. Advanced mapping stays in the version 3 JSON schema. `doctor` follows the observation plan's browser visits, reuses its prerequisite and locator readers, and returns readiness diagnostics with stable codes. It checks control mapping availability without comparing enabled, disabled, text or value expectations. See the [interactive walkthrough](docs/first-ui-permission-check.md).
+
 ## 4. Data model
 
 | Object | Contents |

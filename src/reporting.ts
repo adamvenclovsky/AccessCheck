@@ -1,10 +1,10 @@
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { link, mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-export async function save(path: string, report: unknown) {
-  await saveText(path, JSON.stringify(report, null, 2) + "\n");
+export async function save(path: string, report: unknown, createOnly = false) {
+  await saveText(path, JSON.stringify(report, null, 2) + "\n", createOnly);
 }
-export async function saveText(path: string, content: string) {
+export async function saveText(path: string, content: string, createOnly = false) {
   await mkdir(dirname(path), { recursive: true });
   const tmp = path + "." + randomUUID() + ".tmp";
   const file = await open(tmp, "wx", 0o600);
@@ -14,9 +14,9 @@ export async function saveText(path: string, content: string) {
     } finally {
       await file.close();
     }
-    await rename(tmp, path);
-  } catch (error) {
+    if (createOnly) await link(tmp, path);
+    else await rename(tmp, path);
+  } finally {
     await rm(tmp, { force: true });
-    throw error;
   }
 }

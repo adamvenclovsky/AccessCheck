@@ -4,7 +4,7 @@ AccessCheck checks observed application behavior against reviewed permission rul
 
 ## Observe a configured application
 
-AccessCheck is an independent permission regression testing project. Version 3 supports browser-only observations of prepared objects using tester-supplied configuration and authenticated sessions. Start with the [fictional document example and onboarding guide](docs/ui-observation.md). The [implementation handoff](docs/ui-observation-handoff.md) records verification and limitations.
+AccessCheck is an independent permission regression testing project. Version 3 supports browser-only observations of prepared objects using tester-supplied configuration and authenticated sessions. Start with [First UI permission check](docs/first-ui-permission-check.md) to create and check a private project through the CLI. See the [version 3 reference](docs/ui-observation.md) for advanced configuration.
 
 ## Test a running application
 
