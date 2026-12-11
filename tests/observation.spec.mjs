@@ -100,7 +100,7 @@ for(const issue of ["context","object","ambiguous","precondition","missing page"
     });
     const result=await run(path,info,2);
     expect(result.cases[0].checks.find(c=>c.group==="permission").outcome).toBe("NOT_RUN");
-    const reason = {"ambiguous":"Ambiguous element","missing page":"Prepared page unavailable or redirected",
+    const reason = {"ambiguous":"Ambiguous element","missing page":"Prepared page returned HTTP 404",
       "missing session":"Browser session unavailable"}[issue] ?? "Prerequisite not established";
     expect(result.cases[0].checks.find(c=>c.outcome==="INCONCLUSIVE")?.reason).toBe(reason);
   });

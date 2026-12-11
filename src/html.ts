@@ -1,3 +1,4 @@
+import { caseOutcome, summarizeCases } from "./evaluation.js";
 import type { Rule } from "./core.js";
 import type { Observation, evaluate } from "./evaluation.js";
 
@@ -7,6 +8,7 @@ type Case = ReturnType<typeof evaluate> & {
   fixture?: string;
   rule: Rule;
   expectedSubject?: string;
+  presentation?:{description:string;target:string;control:string};
   observation?: Observation;
   missing: string[];
 };
@@ -17,6 +19,7 @@ interface Report {
   complete: boolean;
   failed: boolean;
   error?: string;
+  durationMs?:number;
 }
 
 function escape(value: string) {
@@ -46,21 +49,25 @@ function caseSection(c: Case) {
     const step = detail?.step;
     const binding = step ? `<br>${display(step.purpose)} · Profile ${display(step.profile)} · Screen ${display(step.screen)} · Context ${display(step.expectedContext)}${step.expectedObject ? " · Object " + display(step.expectedObject) : ""}` : "";
     return `<tr><th scope="row">${detail ? escape(detail.group) + " · " : ""}${escape(check.layer)}</th><td><strong>${escape(check.outcome)}</strong></td>
-<td>${display(expected)}</td><td>${display(observed)}</td><td>${escape(check.reason)}${binding}${detail?.observedAt ? "<br>" + display(detail.observedAt) : ""}
+<td>${display(expected)}</td><td>${display(observed)}</td><td>${escape(check.reason)}${binding}${detail?.diagnostic?.detail ? "<br>" + display(detail.diagnostic.detail) : ""}${detail?.observedAt ? "<br>" + display(detail.observedAt) : ""}
 ${check.category ? "(" + escape(check.category) + ")" : ""}</td></tr>`;
   }).join("");
-  return `<section><h2>${escape(subject)} · ${escape(operation)}</h2>
+  const heading = [subject,c.presentation?.target,c.presentation?.control ?? operation].filter(Boolean).map(display).join(" &middot; ");
+  return `<section><h2>${heading} &mdash; ${caseOutcome(c)}</h2>
+${c.presentation ? "<p>"+display(c.presentation.description)+"</p>" : ""}
 <p>Rule <code>${escape(c.rule.id)}</code>${c.mode === "observe" ? " · Observe UI · Fixture " + display(c.fixture) : ""} · Coverage <b>${c.complete ? "complete" : "incomplete"}</b>
  · Cleanup <b>${display(obs?.cleanup)}</b></p>
 ${obs?.uiInitial || obs?.apiInitial ? "<p>Observed initial state &middot; UI " + display(obs.uiInitial) + " &middot; API " + display(obs.apiInitial) + "</p>" : ""}
 <table><thead><tr><th>Check</th><th>Result</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr></thead>
 <tbody>${rows}</tbody></table>
 ${c.missing.length ? "<p>Missing capabilities: " + escape(c.missing.join(", ")) + "</p>" : ""}
+${obs?.interruptions?.map(i => "<p>"+display(i.at)+" ? "+display(i.profile)+" ? "+display(i.code)+(i.restarted ? " ? restarted from prerequisites" : " ? stopped")+"</p>").join("") ?? ""}
 ${obs?.diagnostics?.map(d => "<p>" + escape(d) + "</p>").join("") ?? ""}</section>`;
 }
 
 export function renderHTML(report: Report) {
   const outcome = report.failed ? "Mismatch detected" : report.complete ? "Passed" : "Undetermined";
+  const counts = summarizeCases(report.cases);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -71,6 +78,9 @@ th,td{text-align:left;vertical-align:top;padding:.5rem;border-bottom:1px solid #
 thead{background:#e8eff3}code{overflow-wrap:anywhere}</style></head>
 <body><main><h1>AccessCheck permission report</h1><p>Outcome <strong>${outcome}</strong>
  · Coverage <strong>${report.complete ? "complete" : "incomplete"}</strong></p>
+<p>${counts.planned} planned cases across ${counts.accounts} accounts${report.durationMs === undefined ? "" : ` in ${(report.durationMs/1000).toFixed(1)} seconds`}.
+${counts.passed} passed, ${counts.failed} failed, ${counts.incomplete} incomplete. Cases with incomplete coverage: ${counts.incompleteCoverage}.</p>
+${report.cases.some(c => c.mode === "observe") ? "<p>UI observations do not test API enforcement or resulting data changes.</p>" : ""}
 <p>Run <code>${escape(report.runId)}</code> · Mode ${escape(report.mode)}</p>
 ${report.error ? "<p>" + escape(report.error) + "</p>" : ""}
 ${report.cases.map(caseSection).join("")}</main></body></html>\n`;

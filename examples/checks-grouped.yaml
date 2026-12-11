@@ -1,0 +1,32 @@
+version: 1
+name: Library workspace permissions
+
+application:
+  url: https://library.example.test
+  sign_in: manual
+  # Enable only for an approved test site with an untrusted certificate.
+  ignore_https_errors: false
+
+accounts:
+  reader:
+    identity: Rae Finch
+  operator:
+    identity: Morgan Vale
+
+workspaces:
+  field_notes:
+    name: Field notes
+
+checks:
+  - id: cannot-archive
+    description: Restricted test accounts see disabled archive controls
+    accounts: [reader, operator]
+    workspace_ref: field_notes
+    expect: visible-disabled
+    targets:
+      - id: journals
+        page: /library/journals?workspace=field-notes
+        control: Archive journal
+      - id: field-guides
+        page: /library/field-guides?workspace=field-notes
+        control: Archive field guide

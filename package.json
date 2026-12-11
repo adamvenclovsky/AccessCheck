@@ -7,6 +7,7 @@
     "node": ">=22.21.0 <23"
   },
   "scripts": {
+    "onboard": "npm run build && node dist/cli.js onboard",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && playwright test",
@@ -16,6 +17,7 @@
     "demo:denied-but-mutated": "npm run build && node scripts/demo.mjs denied-but-mutated"
   },
   "dependencies": {
+    "yaml": "^2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

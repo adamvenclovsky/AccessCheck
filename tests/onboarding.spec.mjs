@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
-import { onboard } from "../dist/onboard.js";
-import { launchUI } from "../dist/ui-observation.js";
+import { onboard, targetPath } from "../dist/onboard.js";
+import { observationPlan, uiProject } from "../dist/ui-project.js";
+import { collectUI, launchUI } from "../dist/ui-observation.js";
 import { startObservationDemo } from "../scripts/observation-demo.mjs";
 
 const exec = promisify(execFile);
@@ -32,16 +33,17 @@ test.afterEach(async () => {
     await rm(directory,{force:true,recursive:true});
 });
 
-async function wizard(answers = {},signal = new AbortController().signal) {
+async function wizard(answers = {},signal = new AbortController().signal,run) {
   const messages = [], asked = [], runs = [];
   let browser;
   const defaults = {
     directory,name:"reading-room",origin:app.origin,"identity.0":"Morgan Vale","identity.1":"Rae Finch",
     "target.path":"/documents/7","target.object":"D-7","target.context":"yes","target.contextText":"Field notes",
     "control.id":"archiveButton","expectation.editor":"enabled","expectation.reader":"disabled",
-    "account.testId":"account","detail.form":"role","detail.role":"main","detail.name":"Document",
-    "identity.form":"account-text","ready.form":"role","ready.role":"heading","ready.name":"Spring index",
-    "object.testId":"key","context.testId":"workspace","control.form":"role","control.role":"button","control.name":"Archive",
+    "account.form":"banner","account.name":"","detail.form":"main","detail.name":"Document",
+    "identity.form":"account-text","ready.form":"heading","ready.name":"Spring index",
+    "object.form":"text","object.text":"D-7","context.form":"text","context.text":"Field notes",
+    "control.form":"button","control.name":"Archive",
   };
   const result = await onboard({
     show:message => messages.push(message),
@@ -53,6 +55,7 @@ async function wizard(answers = {},signal = new AbortController().signal) {
         const [context] = browser.contexts();
         const [page] = context.pages();
         expect(await context.cookies()).toEqual([]);
+        expect(new URL(page.url()).pathname).toBe("/login");
         const identity = id === "login.editor" ? "Morgan Vale" : "Rae Finch";
         await page.getByRole("button",{name:identity}).click();
         await page.waitForURL("**/documents/7");
@@ -62,30 +65,35 @@ async function wizard(answers = {},signal = new AbortController().signal) {
       if (question.defaultValue !== undefined) return "";
       throw Error("No scripted answer for "+id);
     },
-  },signal,async (project,json,html) => {
+  },signal,run ?? (async (project,json,html) => {
     runs.push({project,json,html});
     return (await cli("run",project,json,"--html",html)).status;
-  },async () => browser = await launchUI());
+  }),async () => browser = await launchUI(),false);
   return {result,messages,asked,runs};
 }
 
 test("resumes a captured session and runs a generated project using real isolated browser logins", async () => {
-  const first = await wizard({"login.reader":":cancel"});
+  let probes = 0, forms = 0, help = 0;
+  const first = await wizard({
+    "login.reader":":cancel",
+    "target.object":() => ["?","help",":help","D-7"][help++],
+    "object.form":"advanced","object.advanced":"test-id",
+    "object.testId":() => ["duplicate","missing","key"][probes++],
+    "object.retry":"revise",
+    "control.form":() => forms++ ? "button" : "advanced",
+    "control.advanced":"json","control.json":"{",
+  });
   expect(first.result).toBe(2);
+  expect(first.asked.filter(id => id === "target.object")).toHaveLength(4);
+  for (const diagnostic of ["[element_ambiguous]","[absent]","[malformed_locator]"])
+    expect(first.messages.join("\n")).toContain(diagnostic);
   const saved = await read(draftPath);
   const firstSession = await read(join(directory,saved.profiles[0].storageState));
   expect(saved).toMatchObject({version:1,target:{objectText:"D-7"},profiles:[{id:"editor"},{id:"reader"}]});
   expect(saved.profiles[1].storageState).toBeUndefined();
   expect(JSON.stringify(saved)).not.toContain(firstSession.cookies[0].value);
-  let probes = 0, forms = 0;
-  const resumed = await wizard({
-    run:"run",
-    "object.testId":() => ["duplicate","missing","key"][probes++],
-    "control.form":() => forms++ ? "role" : "json",
-    "control.json":"{",
-  });
+  const resumed = await wizard({run:"run"});
   expect(resumed.result,resumed.messages.join("\n")).toBe(0);
-  expect(resumed.messages.join("\n")).toMatch(/\[element_ambiguous\][\s\S]*\[absent\][\s\S]*\[malformed_locator\]/u);
   expect(resumed.asked).not.toContain("login.editor");
   const project = await read(projectPath);
   expect(project.profiles[0].storageState).toBe(saved.profiles[0].storageState);
@@ -103,6 +111,70 @@ test("resumes a captured session and runs a generated project using real isolate
   expect(report).toMatchObject({mode:"run",complete:true,failed:false});
   expect(report.cases.map(item => item.observation.browserSubject)).toEqual(["Morgan Vale","Rae Finch"]);
   expect(await readFile(resumed.runs[0].html,"utf8")).toContain(report.runId);
+});
+
+test("entered workspace query survives draft checkpoint, reload and restored navigation",async () => {
+  const path = "/documents/7?workspace=Field%20notes&filter=a%2Bb&filter=b+c&empty=";
+  await wizard({"target.page":"address","target.path":app.origin+path,"account.form":"cancel"});
+  expect((await read(draftPath)).target.path).toBe(path);
+  const resumed = await wizard({"account.form":(_question,browser) => {
+    expect(browser.contexts()[0].pages()[0].url()).toBe(app.origin+path);
+    return "cancel";
+  }});
+  expect(resumed.asked).toContain("account.form");
+  expect(resumed.messages.join("\n")).toContain("?[redacted]");
+  expect(resumed.messages.join("\n")).not.toContain("filter=a%2Bb");
+});
+
+test("hostname confirmation supports help, backing up and plain cancellation", async () => {
+  let origin = 0, confirm = 0, tls = 0;
+  const result = await wizard({
+    origin:() => ["reading-room.example",app.origin,app.origin][origin++],
+    "origin.confirm":() => ["help","back"][confirm++],
+    tls:() => [":back","cancel"][tls++],
+  });
+  expect(result.result).toBe(2);
+  expect(result.asked.filter(key => key === "origin.confirm")).toHaveLength(2);
+  expect(result.messages.join("\n")).toContain("Compare the proposed HTTPS address");
+  expect(await readdir(directory)).not.toContain("onboarding-draft.json");
+});
+
+test("resume reviews an old login-page answer and replaces its stale mappings", async () => {
+  await wizard({"login.reader":"cancel"});
+  const saved = await read(draftPath);
+  saved.target = {path:"/login",objectText:"login table"};
+  saved.elements.find(element => element.id === "control").locator.name = "Wrong button";
+  await write(draftPath,saved);
+  let address = 0;
+  const fixed = await wizard({
+    resume:"edit",recovery:"target",
+    "target.page":"address","target.path":() => ["https://other.example/documents/7",app.origin+"/documents/7"][address++],
+    "expectation.reader":"enabled",
+  });
+  expect(fixed.result,fixed.messages.join("\n")).toBe(0);
+  expect(fixed.messages.join("\n")).toContain("login table");
+  expect(fixed.asked).toContain("control.name");
+  expect(fixed.asked).not.toContain("login.editor");
+  const project = await read(projectPath);
+  expect(project.fixtures[0].path).toBe("/documents/7");
+  expect(project.scenarios.map(s => s.assertions[0].check)).toEqual(["enabled","enabled"]);
+  expect(targetPath("/documents/7",app.origin)).toBe("/documents/7");
+  expect(targetPath("documents/7",app.origin)).toBe("/documents/7");
+  expect(targetPath(app.origin+"/documents/7",app.origin)).toBe("/documents/7");
+  expect(targetPath("//other.example/documents/7",app.origin)).toBeUndefined();
+});
+
+test("wrong page and repeated guesses offer a way to save and ask for help", async () => {
+  const result = await wizard({
+    "target.page":"address","target.path":"/login","target.object":"login table",
+    "account.retry":"assistance",
+  });
+  expect(result.result).toBe(2);
+  expect(result.asked.filter(id => id === "account.form")).toHaveLength(2);
+  expect(result.messages.join("\n")).toContain("Ask a technical tester for a unique region");
+  expect(result.asked).not.toContain("login.reader");
+  expect((await read(draftPath)).target).toMatchObject({path:"/login",objectText:"login table"});
+  expect(await readdir(directory)).not.toContain("project.json");
 });
 
 test("doctor distinguishes session, identity, missing and ambiguous evidence while leaving permission behavior to run", async () => {
@@ -150,7 +222,7 @@ test("doctor distinguishes session, identity, missing and ambiguous evidence whi
     expect.objectContaining({level:"info",profile:"editor",code:"element_resolved"}),
   ]));
   app.expire(session.cookies[0].value);
-  await check(project,"page_redirected","recapture");
+  await check(project,"page_redirected","Identity not evaluated");
   await check({...project,suite:["unknown"]},"invalid_configuration","suite.0");
 });
 
@@ -205,4 +277,32 @@ test("no terminal is diagnosed and a failed final save preserves existing files 
   expect(await readFile(join(projectPath,"keep.txt"),"utf8")).toBe("existing file");
   expect((await read(draftPath)).elements.length).toBeGreaterThan(0);
   expect((await readdir(directory)).filter(filename => filename.endsWith(".tmp"))).toEqual([]);
+});
+
+test("manual onboarding shares isolated login pages with readiness and immediate execution",async () => {
+  const tabs = new Map();
+  const controller = new AbortController();
+  const login = name => async (_q,browser) => {
+    const page = browser.contexts().at(-1).pages()[0];
+    tabs.set(name,page);
+    await page.getByRole("button",{name}).click();
+    await page.waitForURL("**/documents/7");
+    return "done";
+  };
+  const flow = await wizard({"auth.mode":"manual","manual.login.editor":login("Morgan Vale"),
+    "manual.login.reader":login("Rae Finch"),run:"run"},controller.signal,async (path,_json,_html,live) => {
+    const project = uiProject.parse(await read(path));
+    for (const profile of project.profiles) {
+      expect(profile.storageState).toBeUndefined();
+      expect(await live.page(project.environment,profile)).toBe(tabs.get(profile.expectedIdentity));
+    }
+    const rows = [];
+    await collectUI(project,path,observationPlan(project),o => rows.push(o),controller.signal,"observe",live);
+    expect(rows.map(o => o.browserSubject)).toEqual(["Morgan Vale","Rae Finch"]);
+    expect(rows.every(o => o.uiChecks.find(r => r.group === "permission").outcome === "PASS")).toBe(true);
+    return 0;
+  });
+  expect(flow.result,flow.messages.join("\n")).toBe(0);
+  expect(flow.asked.filter(q => q.startsWith("manual.login"))).toHaveLength(2);
+  expect([...tabs.values()].every(page => page.isClosed())).toBe(true);
 });

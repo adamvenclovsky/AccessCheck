@@ -86,7 +86,7 @@ test("correct demo verifies title and archive transitions through both channels"
   }
   const page = readFileSync(html,"utf8");
   expect(page).toContain("Outcome <strong>Passed</strong>");
-  expect(page).toContain("readonly · records.archive");
+  expect(page).toContain("readonly &middot; records.archive &mdash; PASS");
   expect(page).toContain(report.runId);
 });
 

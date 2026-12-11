@@ -53,6 +53,13 @@
             "type": "string",
             "minLength": 1
           },
+          "authMode": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "manual"
+            ]
+          },
           "storageState": {
             "type": "string",
             "minLength": 1
@@ -60,8 +67,7 @@
         },
         "required": [
           "id",
-          "expectedIdentity",
-          "storageState"
+          "expectedIdentity"
         ],
         "additionalProperties": false
       }
@@ -159,6 +165,57 @@
                       "required": [
                         "by",
                         "testId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "by": {
+                          "type": "string",
+                          "const": "markup"
+                        },
+                        "tag": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]*$"
+                        },
+                        "attribute": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
+                                "id",
+                                "class",
+                                "name",
+                                "aria-label",
+                                "data-testid",
+                                "type"
+                              ]
+                            },
+                            "value": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "contains": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "by",
+                        "tag"
                       ],
                       "additionalProperties": false
                     }
@@ -259,6 +316,57 @@
                             "testId"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "by": {
+                              "type": "string",
+                              "const": "markup"
+                            },
+                            "tag": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]*$"
+                            },
+                            "attribute": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "enum": [
+                                    "id",
+                                    "class",
+                                    "name",
+                                    "aria-label",
+                                    "data-testid",
+                                    "type"
+                                  ]
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "text": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "contains": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "by",
+                            "tag"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -320,6 +428,10 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
           },
+          "readyText": {
+            "type": "string",
+            "minLength": 1
+          },
           "object": {
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
@@ -361,6 +473,10 @@
             "type": "string",
             "minLength": 1
           },
+          "scope": {
+            "type": "string",
+            "const": "page"
+          },
           "objectText": {
             "type": "string",
             "minLength": 1
@@ -394,7 +510,6 @@
           "id",
           "screen",
           "path",
-          "objectText",
           "preconditions"
         ],
         "additionalProperties": false
@@ -425,6 +540,29 @@
           "operation": {
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "presentation": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "control": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "description",
+              "target",
+              "control"
+            ],
+            "additionalProperties": false
           },
           "steps": {
             "maxItems": 8,
@@ -516,6 +654,7 @@
                         "visible",
                         "hidden",
                         "absent",
+                        "notVisible",
                         "enabled",
                         "disabled"
                       ]

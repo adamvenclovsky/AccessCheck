@@ -96,7 +96,8 @@ test("report-write failure preserves a replayed authorization finding", async ({
     "examples/unauthorized-update.json", blocker + "/report.json"], {encoding:"utf8",timeout:10000});
   expect(r.status).toBe(1);
   expect(r.stderr).toContain("Report write failed. Demonstrated mismatch: true");
-  expect(r.stdout).toBe("");
+  expect(r.stdout).toContain("Outcome FAIL");
+  expect(r.stdout).not.toContain("JSON evidence saved");
   expect(readFileSync(blocker, "utf8")).toBe("original");
 });
 

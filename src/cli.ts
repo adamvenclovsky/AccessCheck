@@ -1,15 +1,17 @@
+import { caseBinding, compileIntent, intentSummary, isIntentFile, mappingName, mappingReady, readIntent, readMappings } from "./intent.js";
+import type { LiveSessions } from "./live-sessions.js";
 import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { plan, project } from "./core.js";
-import { evaluate, observation, summarizeChecks, type Observation } from "./evaluation.js";
+import { caseOutcome, evaluate, observation, summarizeCases, summarizeChecks, type Observation } from "./evaluation.js";
 import { externalAdapter } from "./external-adapter.js";
 import { demoAdapter } from "./demo-adapter.js";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { renderHTML } from "./html.js";
 import { executePlan, type ExecutionPlan } from "./runner.js";
 import { uiProject, observationPlan } from "./ui-project.js";
-import { observationResults } from "./ui-observation.js";
+import { diagnosticURL, observationResults } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
 import { doctor } from "./doctor.js";
 import { onboard } from "./onboard.js";
@@ -30,16 +32,16 @@ async function cancellable(action:(signal:AbortSignal)=>Promise<number>) {
   }
 }
 
-async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal):Promise<number> {
+async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,live?:LiveSessions):Promise<number> {
   if (args[0] === "onboard") {
-    if (args.length !== 1) throw Error("Usage: node dist/cli.js onboard");
+    if (args.length > 2 || (args.length === 2 && args[1] !== "--rules")) throw Error("Usage: node dist/cli.js onboard [--rules]");
     if (!process.stdin.isTTY || !process.stdout.isTTY)
-      throw Error("Onboard needs an interactive terminal on stdin and stdout. Start node dist/cli.js onboard directly.");
+      throw Error("Onboard needs an interactive terminal on stdin and stdout. Run npm.cmd run onboard directly in PowerShell.");
     return cancellable(async signal => {
       const terminal = terminalIO(signal);
       try {
-        return await onboard(terminal.io,terminal.signal,(path,json,html) =>
-          main(["run",path,json,"--html",html],terminal.signal));
+        return await onboard(terminal.io,terminal.signal,(path,json,html,sessions) =>
+          main(["run",path,json,"--html",html],terminal.signal,sessions),undefined,args[1] !== "--rules",args[1] !== "--rules");
       } finally { terminal.close(); }
     });
   }
@@ -74,9 +76,28 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal)
         : arg)
   )
     throw Error("Invalid arguments. Use --help.");
+  const yaml = isIntentFile(path);
+  if (yaml && (command === "validate" || command === "plan")) {
+    const intent = await readIntent(path);
+    if (command === "validate") {
+      console.log(`Valid YAML intent. ${intentSummary(intent)} Use plan to check mapping progress.`);
+      return 0;
+    }
+    const {mappings} = await readMappings(path);
+    console.log(JSON.stringify(intent.checks.map(check => ({
+      id:check.id,check:check.checkId,target:check.targetId,description:check.description,account:check.account,expect:check.expect,
+      workspace:check.workspace,control:check.control,page:diagnosticURL(new URL(check.page,intent.application.url).href),
+      mapping:caseBinding(intent,mappings,check)?.blocked ? "workspace blocked during mapping" :
+        mappingReady(intent,mappings,check) ? "mapped" : "needs mapping",
+    })),null,2));
+    return intent.checks.some(c => caseBinding(intent,mappings,c)?.blocked || !mappingReady(intent,mappings,c)) ? 2 : 0;
+  }
+  if (yaml && [arg,html].some(output => output && [resolve(path),resolve(dirname(path),mappingName)]
+      .some(input => input.toLowerCase() === resolve(output).toLowerCase())))
+    throw Error("Choose report paths separate from YAML intent and UI mappings.");
   const raw = await readFile(path, "utf8");
-  const parsed = JSON.parse(raw);
-  const config = parsed?.schemaVersion === 3 ? uiProject.parse(parsed) : project.parse(parsed);
+  const parsed = yaml ? undefined : JSON.parse(raw);
+  const config = yaml ? await compileIntent(path) : parsed?.schemaVersion === 3 ? uiProject.parse(parsed) : project.parse(parsed);
   let execution: ExecutionPlan;
   let adapterVersion: string;
   if (config.schemaVersion === 3) {
@@ -117,6 +138,23 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal)
   const runId = randomUUID();
   const started = Date.now();
   const evidence = new Map<string, Observation>();
+  const printed = new Set<string>();
+  let activeUI:Observation|undefined;
+  const printCase = (caseId:string,index:number,subject:string,operation:string,
+    presentation:{target:string;control:string}|undefined,result:{complete:boolean;failed:boolean}) => {
+    const title = [subject,presentation?.target,presentation?.control ?? operation].filter(Boolean).join(" \u00b7 ");
+    console.log(`[${index+1}/${planned.length}] ${title} \u2014 ${caseOutcome(result)}${result.failed && !result.complete ? " (incomplete coverage)" : ""}`);
+    printed.add(caseId);
+  };
+  const record = (obs:Observation) => {
+    if (execution.mode === "observe" && activeUI?.uiChecks && activeUI.caseId !== obs.caseId) {
+      const index = execution.cases.findIndex(c => c.caseId === activeUI!.caseId);
+      const c = execution.cases[index]!;
+      printCase(c.caseId,index,c.rule.subject,c.rule.operation,c.presentation,summarizeChecks(activeUI.uiChecks));
+    }
+    activeUI = obs;
+    evidence.set(obs.caseId,obs);
+  };
   let error: string | undefined;
   const abort = new AbortController();
   const signal = onboardingSignal ? AbortSignal.any([onboardingSignal,abort.signal]) : abort.signal;
@@ -130,8 +168,8 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal)
       await executePlan(
         execution,
         runId,
-        (obs) => evidence.set(obs.caseId, obs),
-        signal,
+        record,
+        signal,live,
       );
     } else {
       const file = z
@@ -172,6 +210,7 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal)
       expectedSubject,
       observation: obs,
       missing,
+      presentation:undefined,
       ...evaluate(rule, missing, obs, expectedSubject),
     };
   });
@@ -188,36 +227,36 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal)
     startedAt: new Date(started).toISOString(),
     durationMs: Date.now() - started,
     cases,
+    summary:summarizeCases(cases),
     error,
     complete,
     failed,
   };
+  for (const [index,c] of cases.entries())
+    if (!printed.has(c.caseId)) printCase(c.caseId,index,c.rule.subject,c.rule.operation,c.presentation,c);
+  const counts = report.summary;
+  console.log(`${counts.planned} planned cases across ${counts.accounts} accounts in ${(report.durationMs/1000).toFixed(1)} seconds.`);
+  console.log(`${counts.passed} passed, ${counts.failed} failed, ${counts.incomplete} incomplete. Cases with incomplete coverage: ${counts.incompleteCoverage}.`);
+  console.log(`Outcome ${caseOutcome(report)}. Coverage ${complete ? "complete" : "incomplete"}.`);
+  if (execution.mode === "observe") console.log("UI observations do not test API enforcement or resulting data changes.");
+  let writeFailed = false;
   try {
     await save(output, report, Boolean(onboardingSignal));
+    console.log("JSON evidence saved to "+resolve(output));
   } catch {
-    console.error("Report write failed. Demonstrated mismatch: " + failed);
-    return failed ? 1 : 2;
+    writeFailed = true;
+    console.error(`Report write failed. Demonstrated mismatch: ${failed}. Could not save JSON to ${resolve(output)}.`);
   }
   if (html) {
     try {
       await saveText(html, renderHTML(report), Boolean(onboardingSignal));
+      console.log("Readable HTML report saved to "+resolve(html));
     } catch {
-      console.error("HTML report write failed. Demonstrated mismatch: " + failed);
-      return failed ? 1 : 2;
+      writeFailed = true;
+      console.error("HTML report write failed. Could not save to "+resolve(html)+".");
     }
   }
-  console.log(
-    cases
-      .map(
-        (c) =>
-          c.caseId +
-          " " +
-          c.checks.map((k) => k.layer + "=" + k.outcome).join(" "),
-      )
-      .join("\n"),
-  );
-  console.log("Complete: " + complete + ", demonstrated mismatch: " + failed);
-  return failed ? 1 : complete ? 0 : 2;
+  return failed ? 1 : complete && !writeFailed ? 0 : 2;
 }
 main()
   .then((code) => {

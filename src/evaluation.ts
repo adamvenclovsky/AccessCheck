@@ -26,7 +26,7 @@ export const observation = z.strictObject({
     "API execution or observation interrupted", "Case setup or execution interrupted"])])).optional(),
   cleanup: z.enum(["ok", "failed", "unnecessary"]),
 });
-export type Observation = z.infer<typeof observation> & { uiChecks?: UIResult[] };
+export type Observation = z.infer<typeof observation> & { uiChecks?: UIResult[]; interruptions?:{at:string;profile:string;code:string;restarted:boolean}[] };
 export type Outcome =
   "PASS" | "FAIL" | "INCONCLUSIVE" | "NOT_RUN" | "NOT_APPLICABLE";
 type Result = {
@@ -35,6 +35,21 @@ type Result = {
   reason: string;
   category?: string;
 };
+export function caseOutcome(result:{complete:boolean;failed:boolean}) {
+  return result.failed ? "FAIL" : result.complete ? "PASS" : "INCOMPLETE";
+}
+
+export function summarizeCases(cases:readonly {complete:boolean;failed:boolean;rule:{subject:string}}[]) {
+  return {
+    planned:cases.length,
+    passed:cases.filter(c => caseOutcome(c) === "PASS").length,
+    failed:cases.filter(c => caseOutcome(c) === "FAIL").length,
+    incomplete:cases.filter(c => caseOutcome(c) === "INCOMPLETE").length,
+    incompleteCoverage:cases.filter(c => !c.complete).length,
+    accounts:new Set(cases.map(c => c.rule.subject)).size,
+  };
+}
+
 export function summarizeChecks(checks: {outcome:Outcome}[], evidenceComplete = true) {
   return {
     complete:evidenceComplete && checks.every(c => ["PASS","FAIL","NOT_APPLICABLE"].includes(c.outcome)),

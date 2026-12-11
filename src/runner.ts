@@ -1,3 +1,4 @@
+import type { LiveSessions } from "./live-sessions.js";
 import type { ApplicationAdapter, CaseSession, PlannedCase } from "./adapter-sdk.js";
 import { ExecutionProblem, type Observation } from "./evaluation.js";
 import { collectUI } from "./ui-observation.js";
@@ -7,8 +8,8 @@ export type ExecutionPlan =
   | {mode:"observe"; project:UIProject; path:string; cases:UIPlan[]}
   | {mode:"execute"; adapter:ApplicationAdapter; cases:PlannedCase[]};
 
-export function executePlan(plan:ExecutionPlan, runId:string, record:(obs:Observation)=>void, signal:AbortSignal) {
-  return plan.mode === "observe" ? collectUI(plan.project,plan.path,plan.cases,record,signal) :
+export function executePlan(plan:ExecutionPlan, runId:string, record:(obs:Observation)=>void, signal:AbortSignal, live?:LiveSessions) {
+  return plan.mode === "observe" ? collectUI(plan.project,plan.path,plan.cases,record,signal,"observe",live) :
     collect(plan.adapter,plan.cases,runId,record,signal);
 }
 

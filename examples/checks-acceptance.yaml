@@ -1,0 +1,26 @@
+﻿version: 1
+name: Reading Room acceptance
+application:
+  url: http://127.0.0.1:4175
+  sign_in: manual
+  ignore_https_errors: false
+accounts:
+  editor:
+    identity: Morgan Vale
+  reader:
+    identity: Rae Finch
+checks:
+  - id: editor-can-create
+    description: Editors see an enabled Create document button
+    accounts: [editor]
+    page: /picker?acceptance=1
+    workspace: Field notes
+    control: Create document
+    expect: visible-enabled
+  - id: reader-cannot-create
+    description: Readers see a disabled Create document button
+    accounts: [reader]
+    page: /picker?acceptance=1
+    workspace: Field notes
+    control: Create document
+    expect: visible-disabled

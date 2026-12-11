@@ -1,71 +1,95 @@
 # First UI permission check
 
-Prepare two test accounts with different permissions, one existing test object that both accounts can open, and the expected behavior of one control for each account. You need a stable link to the object and visible evidence for the signed-in user and object. If a workspace matters, identify where the application displays the active workspace. Use nonsecret names and values because the plan and reports include configured expectations.
+Write the intended permission in YAML, show AccessCheck where to find the UI evidence, then run the check. Start with one test account and a page that opens directly.
 
-## Try it with Reading Room
+## 1. Write intent
 
-Use Node.js 22.21 or later in the 22.x series. In PowerShell, from the repository root, install the dependencies and start the fictional app.
+From the repository root in PowerShell, install the dependencies and start the fictional Reading Room app.
 
 ```powershell
 npm.cmd ci
 npx.cmd playwright install chromium
-npm.cmd run build
 node scripts/observation-demo.mjs
 ```
 
-Keep that window open. From a second PowerShell window at the repository root, pick a new private directory outside the checkout and start onboarding.
+Leave that terminal open. From a second PowerShell terminal at the repository root, run:
 
 ```powershell
-$ProjectDir = Join-Path $env:LOCALAPPDATA ("AccessCheck\Reading Room " + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$ProjectDir = Join-Path $env:LOCALAPPDATA 'AccessCheck\Reading Room'
 $ProjectDir
-node dist/cli.js onboard
+npm.cmd run onboard
 ```
 
-Paste the displayed directory at the prompt. The project name can be `reading-room`. Use `http://127.0.0.1:4175` as the application origin and leave the certificate exception off.
+Paste the value printed by `$ProjectDir` at the private folder prompt. Quoted paths work. AccessCheck creates `checks.yaml` in that folder and displays the full path. Edit it in any editor. For the fictional app, use this example:
 
-1. Use profiles `editor` and `reader`, with expected identities **Morgan Vale** and **Rae Finch**. Use `/documents/7` as the prepared object path and `D-7` as the visible identifier. You can leave the active context optional for this first check.
-2. In each browser window select the corresponding fictional account, then enter `done` in the terminal. With a real test environment, enter credentials in the application. AccessCheck writes Playwright session state to separate private files. Treat these files like login credentials and keep them with the project in a directory your account controls.
-3. Call the control `archiveButton`. Enter `enabled` for the editor and `disabled` for the reader. These are the expected behaviors you want to test.
-4. Map the following locations. The wizard shows the match count and highlights a unique visible match when Chromium supports highlighting. Accept the correct match or revise it. Container names tell AccessCheck where to search.
+```yaml
+version: 1
+name: Reading Room permissions
+application:
+  url: http://127.0.0.1:4175       # The site origin from the address bar.
+  sign_in: manual                  # Optional. Defaults to manual.
+  ignore_https_errors: false      # Keep certificate validation enabled.
+accounts:
+  reader:                          # Your label, independent of application roles.
+    identity: Rae Finch            # The signed-in name displayed by the app.
+checks:
+  - id: reader-cannot-create       # A unique, stable check ID.
+    description: Readers cannot create documents
+    accounts: [reader]             # One or more labels listed under accounts.
+    page: /picker?disabled-control=native
+    workspace: null                # Explicitly no workspace requirement.
+    control: Create document       # A human description of the control.
+    expect: visible-disabled       # The permission expected by the tester.
+```
 
-| What the wizard asks for | Container | Form and value |
-|---|---|---|
-| Account region | | `test-id`, `account` |
-| Detail region | | `role`, `main`, name `Document` |
-| Signed-in identity | `account` | `account-text` uses each profile's own expected name |
-| Loaded marker | `detail` | `role`, `heading`, name `Spring index` |
-| Prepared object | `detail` | `test-id`, `key` |
-| Active context, if selected | `account` | `test-id`, `workspace`. Expected text is `Field notes`. |
-| Permission control | `detail` | `role`, `button`, name `Archive` |
+Choose **I have filled in the file — validate and continue**. If validation fails, edit the file and choose Validate again. **Save and exit** lets you resume later with the same folder and file.
 
-5. Choose `simple` when asked about additional setup evidence. Review the project, let the wizard verify the saved sessions and the screen, then choose `save`. The plan appears in the terminal. Choose `finish` to run the commands below yourself, or `run` to start the observation and save JSON and HTML reports in the displayed private directory.
+| Expectation | Meaning |
+|---|---|
+| `visible-enabled` | The mapped control is visible and enabled. |
+| `visible-disabled` | The mapped control is visible and disabled. |
+| `not-visible` | The mapped control is hidden or absent after identity, readiness and all configured prerequisites pass. |
 
-## Resume, check readiness and run
+Use the visible workspace name when the check requires one. For an item check, add `item: D-7` or the displayed identifier for the selected item. Keep required query parameters in `page`. Treat passwords and session files as private.
 
-Enter `:cancel` or press Ctrl+C to stop. Start `node dist/cli.js onboard` again, enter the same private directory and choose `resume`. The wizard saves completed parts in `onboarding-draft.json`. During locator entry, `:back` opens recovery options for revising a mapping or signing in again.
+The starter explicitly sets `application.ignore_https_errors: false`. Certificate validation also stays enabled if the option is omitted. If Chromium rejects an HTTPS certificate, ask whether your team approves using that test site with an untrusted certificate. For an approved site, set the active value to `true`. A line beginning with `#` is a comment. Save the file and choose **I have edited checks.yaml. Validate and retry**. AccessCheck validates your edits before trying again. An affected account needs a new Chromium sign-in window when its browser settings change. Compatible mappings stay in the private folder.
+
+Use an `accounts` array even for one account. In existing YAML, replace `account: reader` with `accounts: [reader]`. Compatible saved mappings carry over. To apply the same expectation to two accounts, write `accounts: [reader, operator]` and define both labels above. To check several pages, replace the check's `page` and `control` with a `targets` list. Give each target an ID, page path and control description appropriate to that page. Targets are independent page observations. Use separate checks when expectations differ. See the [grouped example](../examples/checks-grouped.yaml).
+
+Define reusable workspace names under `workspaces` and select one with `workspace_ref`, or specify `workspace` inline. Use `workspace: null` for a check with no workspace requirement. Account labels and workspace references describe the test. They do not assign permissions or membership. If the configured workspace is inaccessible or the visible workspace differs, AccessCheck blocks control evaluation. Testing that an entire workspace is inaccessible requires separate evidence.
+
+## 2. Map the UI
+
+Choose **Continue mapping**. Sign in as **Rae Finch** in Chromium and confirm **I have signed in** in the terminal. The preview opens directly for each missing binding. Select **Rae Finch** in the signed-in account area, **Document library** as the loaded marker, and the disabled **Create document** control. A configured workspace or item also needs its visible label selected. Choose a heading specific to the page content. Avoid the sidebar, an application-wide header, and the permission control itself.
+
+The picker opens a separate preview tab. Click the preview to highlight evidence, then choose **Confirm selection**. Use **Help** for an example, **Return to application** to reveal an element manually, or **Save and exit** to keep earlier selections. Escape cancels the current selection. Confirmed mappings save as you go, and the wizard moves to the next unresolved case. The preview does not activate the application control. Scroll the application tab before opening selection mode when the element is off screen. Enter `?` for help or `cancel` to preserve progress and exit. Use `back` to leave a selection step.
+
+If the tested account cannot see the control, choose a configured account that can. That account supplies the mapping. The expectation still applies to the account specified in the check. If no such account is configured, add one under `accounts` and resume. The target must open directly with the mapped evidence available. AccessCheck cannot replay menus, intermediate navigation, or business actions to prepare the page.
+
+If the preview is blank or the page changes during selection, wait for the application content and choose **Refresh preview from the application**. The picker disables selection until the new image is ready. To reveal an element or check the page address, choose **Return to application**, then choose **Reopen selection** in the terminal. Keep the signed-in application tab open. Closing the preview keeps completed mappings. Closing the application tab in manual mode prompts you to reopen it and sign in again.
+
+If a selected workspace shows a different value from the YAML expectation, AccessCheck saves the locator and shows both values. Choose **I have edited the YAML — reload and validate** to review your edits, or **Return to application to correct the workspace** and then **Recheck workspace**. Choose **Keep the expectation and continue with this case blocked** if the difference is intentional or unresolved. Other cases can still be mapped and run.
+
+## 3. Run and resume
+
+Choose **Run now** to use the browser page that is already signed in. AccessCheck writes JSON and HTML reports in your private folder. These checks observe UI behavior. Server-side enforcement requires independent evidence.
+
+On a later invocation, use the same folder with `npm.cmd run onboard`, or run directly in PowerShell:
 
 ```powershell
-$Project = Join-Path $ProjectDir 'project.json'
-$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$Json = Join-Path $ProjectDir "run-$Stamp.json"
-$Html = Join-Path $ProjectDir "run-$Stamp.html"
-node dist/cli.js validate $Project
-node dist/cli.js doctor $Project
-node dist/cli.js plan $Project
-node dist/cli.js run $Project $Json --html $Html
+$Intent = Join-Path $ProjectDir 'checks.yaml'
+node dist/cli.js validate $Intent
+node dist/cli.js plan $Intent
+node dist/cli.js run $Intent (Join-Path $ProjectDir 'run.json') --html (Join-Path $ProjectDir 'run.html')
 $LASTEXITCODE
 ```
 
-Use `node dist/cli.js doctor $Project --json` for structured output. Exit 0 means the readiness checks completed without blockers. Exit 2 means invalid configuration, a blocker, an interruption or incomplete checks. The output names the profile and, where applicable, the screen evidence or element involved. A disabled control can resolve successfully even if the run expects it to be enabled. An intentional absence can leave the mapping unconfirmed. Verify that mapping under a profile that exposes the control if one is available. The application or account session can change after the checks finish.
+`validate` checks the YAML offline. `plan` lists which checks need mapping and exits 2 if any do. `doctor` checks live readiness. Run includes every planned case, including blocked and partially mapped cases. It checks available prerequisites again and reports missing mappings. Dependent permission checks stay `NOT_RUN` when their prerequisites are incomplete. Exit 0 means complete success, 1 means a demonstrated mismatch, and 2 means invalid or incomplete execution without a mismatch.
 
-If a session expires, start onboarding with the same directory. The wizard looks for `project.json` in that directory. Select `refresh`, choose the profile, sign in, and confirm `update` after the fresh-context identity check. The project changes only its reference to that profile's session. Older session files remain in the private directory. In a draft, use the recovery options to recapture. Some login flows rely on state that Playwright storageState cannot restore. Ask the tester responsible for the application's authentication setup for help if fresh-context verification still fails.
+Edit `checks.yaml` to add or change a check, then reopen the folder. Expectation and description edits keep compatible mappings. A changed page, account identity, workspace, item, or control can require mapping again. Removed checks stop running. AccessCheck saves technical bindings in `checks-mappings.json` and leaves your YAML as written.
 
-The run compares the observed UI with your expectations and exits 0 for a complete match, 1 for a demonstrated mismatch or 2 for an incomplete run without a mismatch. AccessCheck observes the Archive control without clicking it. UI observation alone cannot establish server-side authorization.
+Manual sign-in requires a terminal and Chromium desktop. Each new invocation needs sign-in again. Use `sign_in: saved` in the application or for an individual account only when the app accepts a saved sign-in in a fresh browser session. Saved sessions are private `session-*.json` files in the same folder. Choose **Refresh a saved sign-in** when one expires. During a manual run, follow the recovery prompt to retry a connection or sign in again when indicated.
 
-## When to ask for help
+Existing JSON projects and onboarding drafts still open in their original workflow. `npm.cmd run onboard -- --rules` opens rule-based entry for JSON projects. See the [UI configuration reference](ui-observation.md) for advanced prerequisites and supported observations.
 
-Use container scoping and exact names to resolve duplicates. If the screen has no suitable account, ready or object marker, ask an application engineer for accessible markup or stable test IDs. A role badge shared by several accounts cannot identify the signed-in user. An active workspace indicator establishes where the user is working. The object's owning workspace needs its own evidence if the scenario depends on ownership.
-
-For required setup conditions, choose `advanced` and ask a technical tester to complete `advanced-candidate.json` in the private directory. Use `fixtures[].preconditions` for required text on the target screen and `scenarios[].steps` for ordered prerequisite screens, including a separate verification profile where needed. Review every affected scenario before resuming and selecting `review`. See [cross-screen setup conditions](ui-observation.md#cross-screen-setup-conditions).
-
-Use the existing JSON configuration for additional objects, screens, profiles, or advanced assertions. Flows requiring unsupported UI structures, business actions, API checks or verification of resulting state need technical assistance. The automated walkthrough verifies the workflow with fictional accounts. A junior tester unfamiliar with AccessCheck still needs to assess whether the prompts and mapping instructions are understandable without help.
+Use the [local acceptance walkthrough](manual-acceptance.md) to try pass, mismatch, incomplete and recovery outcomes.

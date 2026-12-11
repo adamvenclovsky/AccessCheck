@@ -1,0 +1,39 @@
+﻿version: 1
+name: Reading Room workspace acceptance
+application:
+  url: http://127.0.0.1:4175
+  sign_in: manual
+accounts:
+  editor:
+    identity: Morgan Vale
+  reader:
+    identity: Rae Finch
+checks:
+  - id: enabled
+    description: Editors see an enabled button
+    accounts: [editor]
+    page: /picker?acceptance=1
+    workspace: Field notes
+    control: Create document
+    expect: visible-enabled
+  - id: disabled
+    description: Readers see a disabled button
+    accounts: [reader]
+    page: /picker?acceptance=1
+    workspace: Field notes
+    control: Create document
+    expect: visible-disabled
+  - id: intentional-failure
+    description: Deliberately expect an enabled button for the reader
+    accounts: [reader]
+    page: /picker?acceptance=1
+    workspace: Field notes
+    control: Create document
+    expect: visible-enabled
+  - id: workspace-mismatch
+    description: Deliberately expect a different workspace
+    accounts: [reader]
+    page: /picker?acceptance=1&workspace-mismatch=1
+    workspace: Archive team
+    control: Create document
+    expect: visible-disabled
