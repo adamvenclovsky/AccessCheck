@@ -7,12 +7,13 @@
     "node": ">=22.21.0 <23"
   },
   "scripts": {
+    "ac": "node scripts/ac.mjs",
     "onboard": "npm run build && node dist/cli.js onboard",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && playwright test",
     "demo": "npm run build && node scripts/demo.mjs correct",
-    "demo:editor": "npm run build && node dist/cli.js run examples/editor.json results/editor.json",
+    "demo:editor": "npm run build && node scripts/demo.mjs editor",
     "demo:unauthorized-update": "npm run build && node scripts/demo.mjs unauthorized-update",
     "demo:denied-but-mutated": "npm run build && node scripts/demo.mjs denied-but-mutated"
   },

@@ -11,6 +11,14 @@ export const locator = z.discriminatedUnion("by", [
     text:string.optional(), contains:string.optional() }),
 ]);
 export type LocatorSpec = z.infer<typeof locator>;
+export const credentialRefs = z.strictObject({
+  username_env:z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u),
+  password_env:z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u),
+});
+export const loginBindings = z.strictObject({username:locator,password:locator,submit:locator});
+export type LoginBindings = z.infer<typeof loginBindings>;
+export const defaultLoginTimeoutMs = 30000;
+export const loginTimeout = z.number().int().min(1).max(120000);
 const named = z.strictObject({ id, locator });
 const scopedText = z.strictObject({
   by: z.literal("exactText"),
@@ -41,7 +49,8 @@ export const uiShape = z.strictObject({
   environment: z.strictObject({ id, target: z.literal("browser-observation"), baseURL: z.url(),
     ignoreHTTPSErrors: z.boolean().default(false),
     timeoutMs: z.number().int().min(100).max(30000).default(3000) }),
-  profiles: z.array(z.strictObject({ id, expectedIdentity: string, authMode:z.enum(["saved","manual"]).optional(), storageState: string.optional() })).min(1),
+  profiles: z.array(z.strictObject({ id, expectedIdentity: string, authMode:z.enum(["saved","manual","form"]).optional(), storageState: string.optional(),
+    form:z.strictObject({page:string,credentials:credentialRefs,bindings:loginBindings.optional(),timeoutMs:loginTimeout.optional()}).optional() })).min(1),
   screens: z.array(screen).min(1), fixtures: z.array(fixture).min(1),
   scenarios: z.array(scenario).min(1), suite: z.array(id).min(1),
 });
@@ -83,7 +92,9 @@ export const uiProject = uiShape.superRefine((project, ctx) => {
     return map;
   }
   project.profiles.forEach((profile,index) => {
-    if (profile.authMode !== "manual" && !profile.storageState) issue(["profiles",index,"storageState"],"Saved sign-in requires a session file");
+    if ((profile.authMode ?? "saved") === "saved" && !profile.storageState) issue(["profiles",index,"storageState"],"Saved sign-in requires a session file");
+    if (profile.authMode === "form" && (!profile.form || !profile.form.page.startsWith("/") || !targetPath(profile.form.page,project.environment.baseURL)))
+      issue(["profiles",index,"form"],"Form sign-in requires a same-origin page and credential references");
   });
   const base = project.environment.baseURL;
   if (!validOrigin(project.environment.baseURL)) {

@@ -2,13 +2,17 @@
 
 A version 3 project describes a browser identity, a page or prepared item, and the UI behavior required of a profile. AccessCheck navigates to the configured URL, establishes the prerequisites, then reads controls. A tooltip check can hover. The runner never clicks the tested control, submits a form or manages fixture data in this mode.
 
-Use the [interactive walkthrough](first-ui-permission-check.md) for the first two-profile check. Run `node dist/cli.js doctor PROJECT [--json]` to diagnose live readiness for a version 3 project, including ordered prerequisites. The rest of this guide covers direct JSON configuration and the version 3 reference.
+Use the [interactive walkthrough](first-ui-permission-check.md) for a first UI check. From PowerShell, run `npm.cmd run ac -- doctor FOLDER` to check a YAML project's live readiness. Use the direct `node dist/cli.js doctor PROJECT --json` command after building when a script needs clean JSON on stdout. Both can take `--non-interactive`. The rest of this guide covers direct JSON configuration and the version 3 reference.
 
 For beginner projects, [write YAML intent and map the UI](first-ui-permission-check.md). The [intent schema](../schemas/checks-v1.json) describes the version 1 YAML format. AccessCheck derives a version 3 observation plan from current YAML and separate generated bindings. Advanced ordered prerequisites and custom locator rules are configured in version 3 JSON.
 
 A YAML check expands into one case per account and target. `plan` lists the full set and mapping status before login. Use an `accounts` array for every check, including a single account. Replace the former `account: reader` with `accounts: [reader]`. The case ID derives from the check and account labels, plus the target ID when present. Compatible prior mappings carry over after correcting the syntax or expanding a check. Reordering entries preserves case identities. Workspace references resolve to the visible expected workspace name before mapping and execution. Named workspace checks establish observed UI context and do not establish workspace isolation.
 
 YAML execution includes partially mapped cases. It rechecks available prerequisites using the current page. An onboarding workspace block retains the locator and the YAML expectation. The run reads fresh evidence and reports a differing value as incomplete coverage, with dependent permission checks `NOT_RUN`. When the workspace matches but the control mapping is still absent, the report identifies the missing mapping.
+
+A missing form mapping blocks authentication and dependent permission checks for that account before Chromium opens for it. Interactive YAML runs can use the existing picker directly and resume the selected run. Unattended runs report `login_mapping_missing` and continue with independent runnable cases.
+
+Interactive login setup keeps the application tab available during navigation recovery. Its diagnostics distinguish navigation, login-page readiness, and preview failures before authentication. See [login setup recovery](first-ui-permission-check.md#recover-login-page-setup).
 
 Set `application.ignore_https_errors` to `true` only for an approved test site with an untrusted certificate. The default is `false`. Onboarding can reload the edited YAML after a certificate rejection. When the setting changes, AccessCheck starts a new Chromium window for an account as it next needs to sign in with those settings. Doctor and run apply the same project setting.
 
@@ -54,6 +58,8 @@ Open either HTML file to compare prerequisites and permission observations. Both
 An item fixture uses `objectText` and a screen with an `object` element, as in existing projects. For a page fixture, set `"scope":"page"` and omit both fields. The page still needs identity and readiness elements. Optional workspace evidence works for either fixture. Ordered prerequisite visits remain available for item fixtures.
 
 A private invocation can use `node dist/cli.js run C:\private-qa\project.json C:\private-qa\reports\run.json --html C:\private-qa\reports\run.html`. Use distinct output filenames to retain previous runs.
+
+For YAML form sign-in, see the [one-time mapping and unattended commands](first-ui-permission-check.md#unattended-form-sign-in). In direct version 3 JSON, use `"authMode": "form"` and give the profile a `form` object with a same-origin `page`, `credentials` with `username_env` and `password_env`, and `bindings` with `username`, `password`, and `submit` locators. Optional `form.timeoutMs` sets the login stage limit. It defaults to 30000 and accepts integers from 1 to 120000. Process environment values take precedence over `credentials.env` beside the project file. Form profiles fill the inputs and activate the configured sign-in button in an isolated browser context. Native and JavaScript submissions on the configured origin are supported. Permission controls remain read-only observations.
 
 ## Cross-screen setup conditions
 

@@ -1,5 +1,6 @@
 import { LiveSessions } from "./live-sessions.js";
-import { Back, Cancelled, Prompts, terminalIO } from "./onboard-input.js";
+import { missingLoginMapping, unavailableLoginCredentials } from "./form-login.js";
+import { Back, Cancelled, Prompts, terminalIO, type TerminalSession } from "./onboard-input.js";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -57,7 +58,7 @@ export function locate(parent: Page | Locator, spec: LocatorSpec, page:Page):Loc
 export class Unavailable extends Error {
   constructor(message:string, readonly code = "read_unavailable", readonly detail?:string) { super(message); }
 }
-export type VerificationContext = "original login context" | "fresh restored context" | "manual sign-in window";
+export type VerificationContext = "original login context" | "fresh restored context" | "manual sign-in window" | "automatic form sign-in";
 type IdentityStatus = "not evaluated" | "verified" | "failed";
 
 export function diagnosticURL(value:string) {
@@ -82,7 +83,8 @@ export function navigationProblem(error:unknown,page:Page,url:string,context:Ver
   const browserCode = message.match(/net::(ERR_[A-Z0-9_]+)/u)?.[1];
   let code = "page_unavailable";
   let reason = "The page could not be opened";
-  if (page.isClosed()) {
+  if (page.isClosed() || page.context().browser()?.isConnected() === false ||
+      /target page, context or browser has been closed|page crashed/iu.test(message)) {
     code = "window_closed";
     reason = "The browser page closed";
   } else if (browserCode?.startsWith("ERR_CERT_") || browserCode === "ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN") {
@@ -120,7 +122,7 @@ function samePage(requested:string, observed:string) {
     a.href.includes("#") === b.href.includes("#");
 }
 
-async function checkPage(page:Page, url:string, context:VerificationContext, identity:IdentityStatus, settling = false) {
+export async function checkPage(page:Page, url:string, context:VerificationContext, identity:IdentityStatus, settling = false) {
   if (samePage(url,page.url())) return;
   await page.waitForLoadState("domcontentloaded",{timeout:500}).catch(() => {});
   if (settling && fragmentOnly(url,page.url())) {
@@ -152,11 +154,12 @@ async function checkPage(page:Page, url:string, context:VerificationContext, ide
     visitDetail(url,final,context,reason,identity)+` Changed URL components ${changed.join(", ")}.`);
 }
 
+export const browserLaunchTimeout = 30000;
 export function launchUI(headless = true) {
-  return chromium.launch({headless, executablePath:process.env.ACCESSCHECK_CHROMIUM_EXECUTABLE_PATH});
+  return chromium.launch({headless, executablePath:process.env.ACCESSCHECK_CHROMIUM_EXECUTABLE_PATH,timeout:browserLaunchTimeout});
 }
-export async function navigate(page:Page,url:string,context:VerificationContext) {
-  const options = {waitUntil:"domcontentloaded" as const,timeout:15000};
+export async function navigate(page:Page,url:string,context:VerificationContext,
+  options:{waitUntil:"commit"|"domcontentloaded";timeout:number} = {waitUntil:"domcontentloaded",timeout:15000}) {
   let response;
   try {
     response = await page.goto(url,options);
@@ -360,6 +363,12 @@ function visits(plan:UIPlan) {
   return [...preceding,{profile:plan.rule.subject,screen:plan.screen,path:undefined,entries}];
 }
 
+export async function identityVisibleOn(page:Page,url:string,screen:Screen,expected:string) {
+  if (page.url() !== url) return false;
+  try { return Boolean(await (await reader(page,screen,expected)(screen.identity))?.isVisible()); }
+  catch { return false; }
+}
+
 export function identityVisit(project:UIProject, profile:string) {
   for (const plan of observationPlan(project)) {
     const visit = visits(plan).find(v => v.profile === profile);
@@ -390,15 +399,28 @@ export function observationResults(plan:UIPlan):UIResult[] {
 }
 
 export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
-  record:(obs:Observation)=>void, signal:AbortSignal, purpose:"observe"|"diagnose"="observe", borrowed?:LiveSessions) {
+  record:(obs:Observation)=>void, signal:AbortSignal, purpose:"observe"|"diagnose"="observe", borrowed?:LiveSessions,nonInteractive = false,
+  progress?:(message:string)=>void, menuTerminal?:TerminalSession) {
   signal.throwIfAborted();
   let browser:Browser|undefined;
   const traceUI = purpose === "observe" && process.env.ACCESSCHECK_UI_TRACE === "1";
-  const needsManual = plans.some(plan => [plan.rule.subject,...plan.steps.map(s => s.profile)].some(id =>
-    project.profiles.some(profile => profile.id === id && profile.authMode === "manual")));
-  const terminal = needsManual && !borrowed && process.stdin.isTTY && process.stdout.isTTY ? terminalIO(signal,process.stderr) : undefined;
-  const owned = terminal && new LiveSessions(new Prompts(terminal.io,terminal.signal),() => launchUI(false));
+  const selected = new Set(plans.flatMap(plan => [plan.rule.subject,...plan.steps.map(s => s.profile)]));
+  const manualAccounts = project.profiles.filter(profile => selected.has(profile.id) && profile.authMode === "manual");
+  const needsManual = manualAccounts.length > 0;
+  if (nonInteractive && needsManual)
+    throw new Unavailable("Selected accounts use manual sign-in: "+manualAccounts.map(profile => profile.id).join(", ")+
+      ". Use form or saved sign-in with --non-interactive.","manual_login_required");
+  const ownedTerminal = needsManual && !borrowed && !menuTerminal && process.stdin.isTTY && process.stdout.isTTY ?
+    terminalIO(signal,process.stderr) : undefined;
+  const terminal = ownedTerminal ?? menuTerminal;
+  const owned = needsManual && !borrowed && terminal ?
+    new LiveSessions(new Prompts(terminal.io,terminal.signal),() => launchUI(false)) : undefined;
   const live = borrowed ?? owned;
+  const formSessions = borrowed ?? new LiveSessions(signal,() => launchUI(),progress);
+  const announcedSaved = new Set<string>();
+  const announcedIdentity = new Set<string>();
+  const checkingIdentity = new Set<string>();
+  let runningChecks = false;
   const stop = () => { void browser?.close().catch(() => {}); };
   signal.addEventListener("abort",stop,{once:true});
   try {
@@ -414,7 +436,9 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
         const obs:Observation = {caseId:plan.caseId,browserSubject:null,apiSubject:null,cleanup:"unnecessary",uiChecks:rows,interruptions};
         for (const row of rows) if (completed.has(row.layer)) Object.assign(row,completed.get(row.layer));
         const first = sequence.length === 1 ? sequence[0]?.entries[0] : undefined;
-        if (first?.row.layer === "identity" && plan.unmapped.includes(first.assertion.element)) {
+        const subjectProfile = project.profiles.find(profile => profile.id === plan.rule.subject)!;
+        if (first?.row.layer === "identity" && plan.unmapped.includes(first.assertion.element) &&
+            !missingLoginMapping(subjectProfile) && !unavailableLoginCredentials(subjectProfile)) {
           const {row,assertion} = first;
           row.outcome = "INCONCLUSIVE";
           row.diagnostic = {code:"mapping_missing",profile:plan.rule.subject,element:assertion.element};
@@ -428,13 +452,17 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
           const url = new URL(visit.path ?? fixture.path,project.environment.baseURL).href;
           const profile = project.profiles.find(p => p.id === visit.profile)!;
           const manual = profile.authMode === "manual";
-          const verification = manual ? "manual sign-in window" : "fresh restored context";
+          const form = profile.authMode === "form";
+          const screen = project.screens.find(s => s.id === visit.screen)!;
+          const verification = manual ? "manual sign-in window" : form ? "automatic form sign-in" : "fresh restored context";
           let context:BrowserContext | undefined;
           let stage = "Browser session unavailable";
           let identity:IdentityStatus = "not evaluated";
           try {
             let page:Page;
-            if (manual) {
+            if (form) page = await formSessions.page(project.environment,profile,undefined,undefined,
+              page => identityVisibleOn(page,url,screen,profile.expectedIdentity));
+            else if (manual) {
               if (!live) {
                 const reason = "Manual sign-in requires an interactive terminal and Chromium desktop. Run doctor or run directly in PowerShell.";
                 console.error(reason);
@@ -443,14 +471,21 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
               page = await live.page(project.environment,profile);
             } else {
               if (!profile.storageState) throw new Unavailable("Saved sign-in is missing. Refresh it in onboarding.","session_unavailable");
+              if (!browser) progress?.("Starting Chromium in the background. No browser window will open.");
               browser ??= await launchUI();
+              if (!announcedSaved.has(profile.id)) {
+                progress?.(`Restoring saved sign-in for ${profile.id}...`);
+                announcedSaved.add(profile.id);
+              }
               context = await browserContext(browser,project.environment,resolve(dirname(path),profile.storageState!));
               page = await context.newPage();
             }
             stage = "Prepared page could not be loaded";
             const navigationStarted = Date.now();
-            await navigate(page,url,verification);
-            const read = reader(page,project.screens.find(s => s.id === visit.screen)!,profile.expectedIdentity);
+            if (form && profile.form && page.url() === url && new URL(profile.form.page,project.environment.baseURL).href === url)
+              await checkPage(page,url,verification,"not evaluated");
+            else await navigate(page,url,verification);
+            const read = reader(page,screen,profile.expectedIdentity);
             stage = "Observation interrupted";
             for (const {row,assertion,guard} of visit.entries) {
               const retained = completed.get(row.layer);
@@ -463,8 +498,17 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
                 if (prerequisite) break;
                 continue;
               }
+              const isIdentity = row.layer === "identity" || row.layer === `step.${row.step?.id}.identity`;
+              if (isIdentity && !checkingIdentity.has(profile.id)) {
+                progress?.(`Verifying identity for ${profile.id}...`);
+                checkingIdentity.add(profile.id);
+              }
+              if (!prerequisite && purpose === "observe" && !runningChecks) {
+                progress?.("Running checks...");
+                runningChecks = true;
+              }
               const {code,detail,...result} = await waitForReading(page,url,read,assertion,project.environment.timeoutMs,signal,
-                prerequisite || purpose==="diagnose",verification,identity,Boolean(row.step) || row.layer === "context" || traceUI && row.layer === "ready" || ((manual || purpose==="diagnose") && prerequisite),
+                prerequisite || purpose==="diagnose",verification,identity,Boolean(row.step) || row.layer === "context" || traceUI && row.layer === "ready" || ((manual || form || purpose==="diagnose") && prerequisite),
                 purpose==="diagnose" && !prerequisite,
                 traceUI && (row.layer === "ready" || row.layer.endsWith(".ready") || assertion.check === "enabled" || assertion.check === "disabled") ? navigationStarted : undefined);
               if (!guard) {
@@ -480,12 +524,19 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
                 }
               }
               Object.assign(row,result,{observedAt:new Date().toISOString()});
-              const isIdentity = row.layer === "identity" || row.layer === `step.${row.step?.id}.identity`;
               if (isIdentity) identity = result.outcome === "PASS" ? "verified" : "failed";
-              if (purpose==="diagnose" || (manual || row.layer === "context") && prerequisite && result.outcome !== "PASS") row.diagnostic = {code:code ?? (prerequisite ? "prerequisite_verified" : "element_resolved"),
+              if (purpose==="diagnose" || (manual || form || row.layer === "context") && prerequisite && result.outcome !== "PASS") row.diagnostic = {code:code ?? (prerequisite ? "prerequisite_verified" : "element_resolved"),
                 detail:isIdentity && identity === "failed" ?
                   visitDetail(url,page.url(),verification,"signed-in identity could not be verified",identity)+(detail ? " "+detail : "") :
                   detail,profile:visit.profile,element:assertion.element};
+              if (form && isIdentity && result.outcome === "PASS") formSessions.markVerified(project.environment,profile);
+              if (isIdentity && result.outcome === "PASS" && !announcedIdentity.has(profile.id)) {
+                progress?.(`Identity verified for ${profile.id}.`);
+                announcedIdentity.add(profile.id);
+              }
+              if (form && isIdentity && code === "text_mismatch")
+                formSessions.rejectForm(project.environment,profile,new Unavailable(
+                  `The signed-in identity did not match account ${profile.id}.`,"form_identity_mismatch"));
               if (row.layer === "identity" && result.outcome === "PASS") obs.browserSubject = profile.expectedIdentity;
               if (prerequisite && result.outcome !== "PASS" || manual && result.outcome === "INCONCLUSIVE") break;
             }
@@ -500,7 +551,7 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
                 isPageFailure(code) ? visitDetail(url,"",verification,stage,identity) : undefined;
               Object.assign(pending.row,{outcome:"INCONCLUSIVE",observedAt:new Date().toISOString(),
                 reason:signal.aborted ? "Run interrupted" : error instanceof Unavailable ? error.message : stage});
-              if (purpose==="diagnose" || manual || isPageFailure(code)) pending.row.diagnostic = {
+              if (purpose==="diagnose" || manual || form || isPageFailure(code)) pending.row.diagnostic = {
                 code,detail,profile:visit.profile,element:pending.assertion.element,
               };
             }
@@ -515,6 +566,13 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
               return;
             }
             if (diagnosis?.code === "mapping_missing" || blocker.row.layer === "context" && diagnosis?.code === "text_mismatch") break;
+            if (form && diagnosis?.code === "session_rejected" && !signal.aborted) {
+              repeat = !attempt && await formSessions.recoverExpired(project.environment,profile);
+              if (attempt) formSessions.rejectForm(project.environment,profile,
+                new Unavailable(`Form session recovery was exhausted for account ${profile.id}.`,"form_session_rejected"));
+              interruptions.push({at:new Date().toISOString(),profile:profile.id,code:diagnosis.code,restarted:repeat});
+              break;
+            }
             if (manual && live && !signal.aborted) {
               const row = blocker.row;
               const code = live.unavailable(project.environment,profile) ? "window_closed" : row.diagnostic?.code ?? "read_unavailable";
@@ -542,7 +600,8 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
     signal.removeEventListener("abort",stop);
     await browser?.close();
     await owned?.close();
-    terminal?.close();
+    if (!borrowed) await formSessions.close();
+    ownedTerminal?.close();
   }
 }
 

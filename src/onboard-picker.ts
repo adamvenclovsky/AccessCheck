@@ -1,12 +1,16 @@
 import type { ElementHandle, Locator, Page } from "@playwright/test";
 import { Back, Cancelled, Prompts } from "./onboard-input.js";
+import { loginSetupFailure } from "./form-login.js";
 import { locate, reader, Unavailable } from "./ui-observation.js";
 import type { LocatorSpec, Screen } from "./ui-project.js";
 
 type Point = {x:number;y:number};
 type AccountReference = {name:string;node:ElementHandle<Element>};
-export type PickTask = "identity" | "account" | "ready" | "context" | "object" | "control" | "row";
+export type PickTask = "identity" | "account" | "ready" | "context" | "object" | "control" | "row" | "login-username" | "login-password" | "login-submit";
 const instructions:Record<PickTask,string> = {
+  "login-username":"Select the username or email input.",
+  "login-password":"Select the password input on the sign-in form.",
+  "login-submit":"Select the sign-in button. A greyed-out button can also be selected. AccessCheck will fill the fields before using it during sign-in.",
   identity:"Select your signed-in name or account ID, for example Morgan Vale in the account area. This confirms who is signed in. Choose the account name itself.",
   account:"Select the small area around your signed-in name. This keeps the check from finding that name in a document or elsewhere on the page.",
   ready:"Select a heading or marker specific to this page's content, for example Document library. Avoid the sidebar or a header shown on every page. This confirms the page has loaded before checking permissions.",
@@ -98,15 +102,19 @@ document.addEventListener('keydown',event => { if(event.key==='Escape') cancel()
 function hitElement({point,task}:{point:Point;task:PickTask}) {
   const node = document.elementFromPoint(point.x,point.y);
   function supported(element:Element) {
-    if (element.closest("iframe,frame,canvas,object,embed,video,select option,[contenteditable=true],input[type=password]")) return false;
+    if (element.closest("iframe,frame,canvas,object,embed,video,select option,[contenteditable=true]")) return false;
     for (let ancestor:Element|null = element; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor.getRootNode() !== document || ancestor.shadowRoot || ancestor.localName.includes("-")) return false;
     }
     return true;
   }
   if (!node || !supported(node)) return null;
-  if (task === "control") {
-    const controls = "button,a[href],input,textarea,select,[role=button],[role=link],[role=checkbox],[role=switch],[role=tab],[role=combobox],[role=menuitem]";
+  if (task === "login-username") return node instanceof HTMLInputElement && ["text","email","tel","search"].includes(node.type) ? node : null;
+  if (task === "login-password") return node instanceof HTMLInputElement && node.type === "password" ? node : null;
+  if (node.closest("input[type=password]")) return null;
+  if (task === "control" || task === "login-submit") {
+    const controls = task === "login-submit" ? "button,input[type=submit],input[type=button],input[type=image],[role=button]" :
+      "button,a[href],input,textarea,select,[role=button],[role=link],[role=checkbox],[role=switch],[role=tab],[role=combobox],[role=menuitem]";
     const direct = node.closest(controls);
     if (direct) return direct;
     const enclosesPoint = (rect:DOMRect) => point.x >= rect.left && point.x < rect.right &&
@@ -193,9 +201,14 @@ export async function pickElement(page:Page,task:PickTask,signal:AbortSignal,ref
     if (page.url() !== expectedURL)
       throw new Unavailable("The application left the prepared address. Return to that page before refreshing.","selection_stale");
   };
+  const capture = async () => {
+    const hasLoginInputs = task.startsWith("login-") || await page.locator('input[type="password"]').count() > 0;
+    return page.screenshot({scale:"css",timeout:previewTimeout,
+      mask:hasLoginInputs ? [page.locator('input:not([type="submit"],[type="button"],[type="image"]),textarea,[contenteditable]')] : undefined});
+  };
   const previewChanged = async () => {
     checkSource();
-    return !screenshot?.equals(await page.screenshot({scale:"css",timeout:previewTimeout}));
+    return !screenshot?.equals(await capture());
   };
   const prepare = async () => {
     screenshot = undefined;
@@ -209,7 +222,7 @@ export async function pickElement(page:Page,task:PickTask,signal:AbortSignal,ref
       });
       await visibleContent.dispose();
       if (picker.isClosed() || signal.aborted) return;
-      const image = await page.screenshot({scale:"css",timeout:previewTimeout}).catch(error => {
+      const image = await capture().catch(error => {
         checkSource();
         throw new Unavailable(error instanceof Error && error.name === "TimeoutError" ?
           "Timed out capturing the application page." : "Chromium could not capture the application page.","preview_capture");
@@ -247,8 +260,10 @@ export async function pickElement(page:Page,task:PickTask,signal:AbortSignal,ref
       await status("ready","Point to an element.");
     } catch (error) {
       if (picker.isClosed() || sourceClosed || signal.aborted) return;
-      await status("failed",error instanceof Unavailable ? error.message :
-        "The application preview could not be prepared. Refresh it to try again.");
+      const problem = error instanceof Unavailable ? error :
+        new Unavailable("The application preview could not be prepared. Refresh it to try again.","preview_render");
+      const message = task.startsWith("login-") ? loginSetupFailure(problem,"preview",expectedURL,page,previewTimeout).detail : undefined;
+      await status("failed",message ?? problem.message);
     }
   };
 
@@ -295,7 +310,10 @@ export async function pickElement(page:Page,task:PickTask,signal:AbortSignal,ref
       const point = await selection;
       signal.throwIfAborted();
       if (sourceClosed || page.isClosed() || point === "app-closed") throw applicationClosed();
-      if (point === "picker-closed") throw new PickerClosed("The selection tab closed.");
+      if (point === "picker-closed") {
+        if (task.startsWith("login-")) throw new Unavailable("The login selection tab closed.","window_closed");
+        throw new PickerClosed("The selection tab closed.");
+      }
       if (point === "picker-crashed") throw new Unavailable("Chromium stopped displaying the selection tab.","preview_render");
       if (point === null) throw new Back();
       if (point === "exit") throw new Cancelled();
@@ -374,7 +392,7 @@ export async function candidates(node:ElementHandle<Element>,withText:boolean):P
       const values = name === "class" ? Array.from(element.classList) : [element.getAttribute(name)];
       for (const value of values) if (stable(value)) result.push({by:"markup",tag,attribute:{name,value}});
     }
-    const text = ((element as HTMLElement).innerText ?? "").trim().replace(/\s+/gu," ");
+    const text = (element.matches("input,textarea,[contenteditable]") ? "" : (element as HTMLElement).innerText ?? "").trim().replace(/\s+/gu," ");
     const submit = element instanceof HTMLInputElement && ["submit","button","reset"].includes(element.type);
     const name = element.getAttribute("aria-label") || (submit ? element.value : text);
     const role = tag === "button" || submit ? "button" : tag === "a" ? "link" : /^h[1-6]$/u.test(tag) ? "heading" : undefined;

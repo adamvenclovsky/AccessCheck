@@ -16,11 +16,10 @@ Leave that terminal open. From a second PowerShell terminal at the repository ro
 
 ```powershell
 $ProjectDir = Join-Path $env:LOCALAPPDATA 'AccessCheck\Reading Room'
-$ProjectDir
-npm.cmd run onboard
+npm.cmd run ac -- onboard $ProjectDir
 ```
 
-Paste the value printed by `$ProjectDir` at the private folder prompt. Quoted paths work. AccessCheck creates `checks.yaml` in that folder and displays the full path. Edit it in any editor. For the fictional app, use this example:
+You can also run `npm.cmd run ac`, choose **Set up or update a project**, and paste the folder path. Paths with spaces and matching quotes work. AccessCheck creates `checks.yaml` in a new project and displays its path. Edit it in any editor. The following example uses the fictional app.
 
 ```yaml
 version: 1
@@ -72,16 +71,14 @@ If a selected workspace shows a different value from the YAML expectation, Acces
 
 ## 3. Run and resume
 
-Choose **Run now** to use the browser page that is already signed in. AccessCheck writes JSON and HTML reports in your private folder. These checks observe UI behavior. Server-side enforcement requires independent evidence.
+Choose **Run now** to use the browser page that is already signed in. AccessCheck writes uniquely named JSON and HTML reports in the project's `results` folder and prints their saved paths. These checks observe UI behavior. Server-side enforcement requires independent evidence.
 
-On a later invocation, use the same folder with `npm.cmd run onboard`, or run directly in PowerShell:
+For later runs, use the same project folder. Use setup again to update mappings.
 
 ```powershell
-$Intent = Join-Path $ProjectDir 'checks.yaml'
-node dist/cli.js validate $Intent
-node dist/cli.js plan $Intent
-node dist/cli.js run $Intent (Join-Path $ProjectDir 'run.json') --html (Join-Path $ProjectDir 'run.html')
+npm.cmd run ac -- run $ProjectDir
 $LASTEXITCODE
+npm.cmd run ac -- doctor $ProjectDir
 ```
 
 `validate` checks the YAML offline. `plan` lists which checks need mapping and exits 2 if any do. `doctor` checks live readiness. Run includes every planned case, including blocked and partially mapped cases. It checks available prerequisites again and reports missing mappings. Dependent permission checks stay `NOT_RUN` when their prerequisites are incomplete. Exit 0 means complete success, 1 means a demonstrated mismatch, and 2 means invalid or incomplete execution without a mismatch.
@@ -93,3 +90,72 @@ Manual sign-in requires a terminal and Chromium desktop. Each new invocation nee
 Existing JSON projects and onboarding drafts still open in their original workflow. `npm.cmd run onboard -- --rules` opens rule-based entry for JSON projects. See the [UI configuration reference](ui-observation.md) for advanced prerequisites and supported observations.
 
 Use the [local acceptance walkthrough](manual-acceptance.md) to try pass, mismatch, incomplete and recovery outcomes.
+
+## Unattended form sign-in
+
+Choose `manual` for interactive sign-in, `saved` if a saved session works in a new browser context, or `form` for a single-page username and password login. AccessCheck fills the inputs and activates the application's sign-in button once. Both browser form submission and JavaScript-handled sign-in are supported on the configured origin. SSO, MFA, CAPTCHA, multi-step sign-in, and sign-in outside that origin or tab are outside its scope.
+
+In `checks.yaml`, update the existing application and account entries and add a top-level `login`. Keep your existing checks and mappings.
+
+```yaml
+application:
+  url: https://app.example.test
+  sign_in: form
+  ignore_https_errors: false
+login:
+  page: /sign-in
+  timeout_ms: 30000
+accounts:
+  reader:
+    identity: Rae Finch
+    credentials:
+      username_env: AC_READER_USERNAME
+      password_env: AC_READER_PASSWORD
+```
+
+An account can override the application mode with its own `sign_in`. Each account using form mode needs both variable names. `identity` remains the expected visible signed-in name or ID. The username sent to the form comes from the environment variable.
+
+`login.timeout_ms` is optional and defaults to 30000. Use a whole number from 1 to 120000. It is a limit per stage for opening the page, waiting for the login inputs, filling and activating the button, and waiting for sign-in evidence. Each stage continues as soon as its condition is met. An explicit retry or recheck starts a fresh wait. Permission checks use their existing time limits.
+
+If the overview says form settings are unused, choose **Edit sign-in mode in checks.yaml**. Set `application.sign_in: form` to change the default, or set `sign_in: form` under the affected account. Save the file and choose **Reload checks.yaml**. AccessCheck shows the effective mode before opening Chromium.
+
+Choose **Prepare or reload credentials.env** in setup or **Finish project setup** if an interactive run finds a blocker. Create the private file next to `checks.yaml` using **Create credentials.env with the required variable names**. AccessCheck writes empty entries for the names in YAML. For an existing file, **Append missing variable names to credentials.env** preserves its existing contents. Open the file in your editor and enter values for your test accounts. Keep it out of source control and build artifacts.
+
+```dotenv
+AC_READER_USERNAME=
+AC_READER_PASSWORD=
+```
+
+Quote values that contain spaces or `#` using single or double quotes. Save the file and choose **I have edited credentials.env — reload and check** in the running wizard. Values already set in the process environment take precedence, including empty values. If the process environment supplies every value, you can skip the file. AccessCheck verifies the sign-in separately.
+
+Choose **Continue mapping**. If the sign-in form is unmapped, select the username or email input, password input, and sign-in button. AccessCheck saves the bindings and then asks whether to sign in when credentials are available. You can also save the login field mappings before adding credentials with **Map or replace the sign-in form**. A different login page requires mapping the new form.
+
+After sign-in, use the same picker to map and verify the signed-in name, page readiness, any workspace or object evidence, and the permission control. AccessCheck keeps each account's signed-in browser page for mapping and **Run now**. Use **Review or replace a UI mapping** to update a saved case. To add checks, edit `checks.yaml` and reopen the same folder. Compatible mappings are reused.
+
+You can resume from **Run checks** in the main menu or use `npm.cmd run ac -- run $ProjectDir` in a terminal. Existing cases saved as blocked by a workspace mismatch remain runnable alongside completed cases. Workspace evidence is checked again during the run.
+
+Leave the fields empty while mapping. The picker can select a greyed-out submit button by its text or icon. If you retry the button selection, the confirmed field selections carry over. During sign-in, AccessCheck fills the fields and waits for the button to become actionable. If it stays unavailable, AccessCheck reports a sign-in blocker and skips submission.
+
+```powershell
+$ProjectDir = 'C:\private-qa\project'
+npm.cmd run ac -- onboard $ProjectDir
+npm.cmd run ac -- doctor $ProjectDir --non-interactive
+npm.cmd run ac -- run $ProjectDir --non-interactive
+$LASTEXITCODE
+```
+
+An unattended invocation opens headless Chromium and signs in once in an isolated session for each required form account. AccessCheck verifies the expected identity on the prepared page. Missing credentials identify the required environment variable, and rejected login or wrong identity leaves dependent permission observations incomplete. Other accounts can proceed. For a previously verified form session, an HTTP 401 on a prepared page permits one automatic sign-in and case restart. Other blockers are reported for review.
+
+The login controls disappearing can indicate that it is time to check the prepared page. The signed-in identity must still pass before permission checks proceed. If the login stays on the page and the mapped identity appears, AccessCheck can continue there. A timeout means sign-in evidence did not arrive in time.
+
+When the form mapping is missing, unattended runs skip authentication and dependent permission checks for that account and print the project-specific `npm.cmd run ac -- onboard` command. Reports include the affected cases as incomplete with permission checks marked `NOT_RUN`.
+
+### Recover login page setup
+
+AccessCheck shows the sanitized sign-in address resolved from `application.url` and `login.page`. It waits for the page to begin loading, then checks for a visible password input before opening the picker. Background requests can continue while you map the form.
+
+If setup times out, inspect the application tab Chromium keeps open. Use **Retry opening the configured sign-in page** once, or choose **Recheck the application tab and continue if the login form is visible** if the form has appeared at the configured address. If you corrected the login address or changed the project’s approved HTTPS exception, save `checks.yaml` and choose **I have edited checks.yaml — reload and retry**. You can also return to the main menu or save and exit. Existing mappings remain available.
+
+If you share a failure, copy the bracketed category, **Requested login URL**, **Final observed URL**, **Failed stage**, **Timeout** if shown, and **Authentication** lines. AccessCheck redacts URL query and fragment values. A final address of `about:blank` means the application tab had no login page to inspect at the time of the failure.
+
+In CI, inject the named variables from the pipeline's secret store. A local file is optional. Install dependencies and Playwright Chromium, supply the mapped project privately, and give the runner network access to the configured site. Publish the JSON and HTML from the project's `results` folder in an artifact step that runs even when AccessCheck exits 1 or 2. Use the [advanced direct CLI](../README.md#advanced-commands) when you need explicit report paths or machine-readable readiness output.

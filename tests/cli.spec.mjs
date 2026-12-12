@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { evaluate } from "../dist/evaluation.js";
 
@@ -8,7 +9,7 @@ const config = () => read("examples/project.json");
 const evidence = () => read("examples/correct.json");
 function cli(info, command, project, observations) {
   const path = info.outputPath("project.json");
-  const report = info.outputPath("report.json");
+  const report = info.outputPath(`report-${randomUUID()}.json`);
   writeFileSync(path, JSON.stringify(project));
   const args = [command, path];
   if (observations) {

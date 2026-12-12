@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { fork } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,7 +13,7 @@ async function live(info, {env = {}, mismatch, badPath, interrupt, fullSuite} = 
   if (mismatch) project.rules.find(r => r.subject === "editor").expect.ui = "disabled";
   const config = info.outputPath("project.json");
   writeFileSync(config, JSON.stringify(project));
-  const output = badPath ? join(config, "report.json") : info.outputPath("report.json");
+  const output = badPath ? join(config, "report.json") : info.outputPath(`report-${randomUUID()}.json`);
   const child = fork("dist/cli.js", ["run", config, output], {
     silent: true, env: {...process.env, ACCESSCHECK_DEMO_MODE:"correct", ...env}, execArgv: [],
   });

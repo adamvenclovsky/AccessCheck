@@ -420,9 +420,10 @@ test("YAML template, disabled mapping and updated expectations use the normal ru
   expect(mapped.result,mapped.messages.join("\n")).toBe(0);
   expect(mapped.asked.filter(q => q.startsWith("login."))).toEqual(["login.editor"]);
   expect(await readFile(path,"utf8")).toBe(input);
-  const outputs = await readdir(directory);
+  const reports = join(directory,"results");
+  const outputs = await readdir(reports);
   expect(outputs.some(name => name.endsWith(".html"))).toBe(true);
-  const report = await load(join(directory,outputs.find(name => /^observation-.*\.json$/u.test(name))));
+  const report = await load(join(reports,outputs.find(name => /^run-.*\.json$/u.test(name))));
   expect(report.cases[0].checks.find(c => c.group === "permission").observed).toBe("disabled");
   expect(await app.actions()).toBe(0);
 
@@ -508,8 +509,9 @@ checks:
 `);
   const result = await wizard({"intent.validate":"validate","control.source":"other","control.mapping-account":"editor"},{},true);
   expect(result.result,result.messages.join("\n")).toBe(0);
-  const reportName = (await readdir(directory)).find(n => /^observation-.*\.json$/u.test(n));
-  const report = await load(join(directory,reportName));
+  const reports = join(directory,"results");
+  const reportName = (await readdir(reports)).find(n => /^run-.*\.json$/u.test(n));
+  const report = await load(join(reports,reportName));
   expect(report.cases).toHaveLength(1);
   expect(report.cases[0].observation.browserSubject).toBe("Rae Finch");
   expect(report.cases[0].checks.find(c => c.group === "permission").observed).toBe("absent");
@@ -741,8 +743,9 @@ test("workspace mismatch saves its locator and reports every case alongside a pe
   const mapping = await load(join(directory,"checks-mappings.json"));
   const stalled = Object.values(mapping.bindings).find(binding => binding.blocked === "workspace");
   expect(stalled.elements.map(e => e.id)).toEqual(["identity","ready","context"]);
-  const reportName = (await readdir(directory)).find(n => /^observation-.*\.json$/u.test(n));
-  const report = await load(join(directory,reportName));
+  const reports = join(directory,"results");
+  const reportName = (await readdir(reports)).find(n => /^run-.*\.json$/u.test(n));
+  const report = await load(join(reports,reportName));
   expect(report.summary).toMatchObject({planned:4,passed:2,failed:1,incomplete:1,incompleteCoverage:1});
   expect(report.complete).toBe(false);
   const mismatch = report.cases[0];

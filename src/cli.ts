@@ -1,4 +1,4 @@
-import { caseBinding, compileIntent, intentSummary, isIntentFile, mappingName, mappingReady, readIntent, readMappings } from "./intent.js";
+import { caseBinding, intentName, intentProject, intentProfile, intentSummary, isIntentFile, mappingName, mappingReady, readIntent, readMappings } from "./intent.js";
 import type { LiveSessions } from "./live-sessions.js";
 import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -7,17 +7,20 @@ import { plan, project } from "./core.js";
 import { caseOutcome, evaluate, observation, summarizeCases, summarizeChecks, type Observation } from "./evaluation.js";
 import { externalAdapter } from "./external-adapter.js";
 import { demoAdapter } from "./demo-adapter.js";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { renderHTML } from "./html.js";
 import { executePlan, type ExecutionPlan } from "./runner.js";
 import { uiProject, observationPlan } from "./ui-project.js";
-import { diagnosticURL, observationResults } from "./ui-observation.js";
+import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
-import { doctor } from "./doctor.js";
-import { onboard } from "./onboard.js";
-import { terminalIO } from "./onboard-input.js";
+import { doctor, readinessOutput } from "./doctor.js";
+import { onboard, recoverIntentLogin } from "./onboard.js";
+import { missingLoginMapping, unavailableLoginCredentials } from "./form-login.js";
+import { Back, Cancelled, Prompts, terminalIO, type TerminalSession } from "./onboard-input.js";
+import { withProjectCredentials } from "./credentials.js";
+import { projectInput, projectOverview, reportPaths, unquotePath } from "./project-workflow.js";
 
-async function cancellable(action:(signal:AbortSignal)=>Promise<number>) {
+async function cancellable<T>(action:(signal:AbortSignal)=>Promise<T>) {
   const abort = new AbortController();
   const stop = () => abort.abort();
   const ipc = (message:unknown) => { if (message === "cancel") stop(); };
@@ -32,24 +35,72 @@ async function cancellable(action:(signal:AbortSignal)=>Promise<number>) {
   }
 }
 
-async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,live?:LiveSessions):Promise<number> {
-  if (args[0] === "onboard") {
-    if (args.length > 2 || (args.length === 2 && args[1] !== "--rules")) throw Error("Usage: node dist/cli.js onboard [--rules]");
-    if (!process.stdin.isTTY || !process.stdout.isTTY)
-      throw Error("Onboard needs an interactive terminal on stdin and stdout. Run npm.cmd run onboard directly in PowerShell.");
-    return cancellable(async signal => {
-      const terminal = terminalIO(signal);
-      try {
-        return await onboard(terminal.io,terminal.signal,(path,json,html,sessions) =>
-          main(["run",path,json,"--html",html],terminal.signal,sessions),undefined,args[1] !== "--rules",args[1] !== "--rules");
-      } finally { terminal.close(); }
+const interactive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
+class ReturnToMenu extends Error {}
+
+async function withTerminal<T>(existing:TerminalSession|undefined,action:(terminal:TerminalSession)=>Promise<T>) {
+  if (existing) return action(existing);
+  return cancellable(async signal => {
+    const terminal = terminalIO(signal);
+    try { return await action(terminal); }
+    finally { terminal.close(); }
+  });
+}
+
+async function menu(terminal:TerminalSession) {
+  const prompts = new Prompts(terminal.io,terminal.signal);
+  try {
+    const action = await prompts.choose("menu","AccessCheck",["onboard","run","doctor","exit"],undefined,false,{
+      onboard:"Set up or update a project — edit checks and map application controls",
+      run:"Run checks — compare the observed permissions and save reports",
+      doctor:"Check project readiness — find setup or sign-in blockers",
+      exit:"Exit",
     });
+    if (action !== "exit") return [action,await prompts.ask("directory","Private project folder")];
+  } catch (error) {
+    if (!(error instanceof Cancelled || error instanceof Back || terminal.signal.aborted)) throw error;
   }
+}
+
+async function main(args:string[], onboardingSignal?:AbortSignal,live?:LiveSessions,menuTerminal?:TerminalSession):Promise<number> {
+  if (args[0] === "onboard") {
+    const rules = args.includes("--rules");
+    const paths = args.slice(1).filter(arg => arg !== "--rules");
+    if (paths.length > 1 || paths[0]?.startsWith("--")) throw Error("Usage: npm.cmd run ac -- onboard [FOLDER] [--rules]");
+    if (!interactive()) throw Error("Setup needs an interactive terminal. Run npm.cmd run ac directly in PowerShell or a terminal.");
+    return withTerminal(menuTerminal,terminal =>
+      onboard(terminal.io,terminal.signal,(path,json,html,sessions) =>
+        main(["run",path,json,"--html",html],terminal.signal,sessions,terminal),undefined,!rules,!rules,paths[0]));
+  }
+  const [command,input,...options] = args;
+  if (input && (command === "run" || command === "doctor")) {
+    try {
+      const {path,folder,directory} = await projectInput(input);
+      const defaultReports = command === "run" && directory && options.every(arg => arg === "--non-interactive");
+      const output = defaultReports ? reportPaths(folder) : undefined;
+      const runArgs = [command,path,...(output ? [output.json,"--html",output.html] : []),...options];
+      const action = () => execute(runArgs,onboardingSignal,live,defaultReports,menuTerminal);
+      return await (live ? action() : withProjectCredentials(folder,action));
+    } catch (error) {
+      if (command === "doctor" && options.includes("--json"))
+        return readinessOutput([{level:"blocker",code:"invalid_configuration",
+          message:error instanceof Error ? error.message : "Could not load the project."}],true);
+      throw error;
+    }
+  }
+  return execute(args,onboardingSignal,live,false,menuTerminal);
+}
+
+async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSessions,createReports = false,menuTerminal?:TerminalSession):Promise<number> {
+  const originalArgs = [...args];
+  const nonInteractive = ["run","doctor"].includes(args[0] ?? "") && args.slice(1).includes("--non-interactive");
+  if (nonInteractive) args = args.filter(arg => arg !== "--non-interactive");
   if (args[0] === "doctor") {
     const [,path,option] = args;
     if (!path || args.length > 3 || (option !== undefined && option !== "--json"))
-      throw Error("Usage: node dist/cli.js doctor PROJECT [--json]");
-    return cancellable(signal => doctor(path,option === "--json",signal));
+      throw Error("Usage: node dist/cli.js doctor PROJECT [--json] [--non-interactive]");
+    if (menuTerminal) return doctor(path,option === "--json",menuTerminal.signal,nonInteractive,menuTerminal);
+    return cancellable(signal => doctor(path,option === "--json",signal,nonInteractive));
   }
   if (args.at(-1) === "--html") throw Error("Missing HTML report path");
   let html: string | undefined;
@@ -58,10 +109,11 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
     args.pop();
     if (!html) throw Error("Missing HTML report path");
   }
-  const [command, path, arg, extra, ...rest] = args;
+  const [command, input, arg, extra, ...rest] = args;
+  const path = input && unquotePath(input);
   if (!command || command === "--help") {
     console.log(
-      "node dist/cli.js onboard\nnode dist/cli.js doctor PROJECT [--json]\nnode dist/cli.js validate PROJECT\nnode dist/cli.js plan PROJECT\nnode dist/cli.js run PROJECT REPORT [--html FILE]\nnode dist/cli.js replay PROJECT EVIDENCE REPORT [--html FILE]",
+      "npm.cmd run ac                          Open the interactive menu\nnpm.cmd run ac -- onboard [FOLDER]       Set up or update a project\nnpm.cmd run ac -- run FOLDER [--non-interactive]\nnpm.cmd run ac -- doctor FOLDER [--json] [--non-interactive]\n\nAdvanced commands with node dist/cli.js\n  validate PROJECT | plan PROJECT\n  run PROJECT REPORT [--html FILE] [--non-interactive]\n  replay PROJECT EVIDENCE REPORT [--html FILE]",
     );
     return 0;
   }
@@ -84,20 +136,34 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
       return 0;
     }
     const {mappings} = await readMappings(path);
+    const needsLoginMapping = (account:string) => {
+      const {form} = intentProfile(intent,mappings,account);
+      return form && !form.bindings;
+    };
     console.log(JSON.stringify(intent.checks.map(check => ({
       id:check.id,check:check.checkId,target:check.targetId,description:check.description,account:check.account,expect:check.expect,
       workspace:check.workspace,control:check.control,page:diagnosticURL(new URL(check.page,intent.application.url).href),
       mapping:caseBinding(intent,mappings,check)?.blocked ? "workspace blocked during mapping" :
         mappingReady(intent,mappings,check) ? "mapped" : "needs mapping",
+      signIn:needsLoginMapping(check.account) ? "needs login form mapping" : undefined,
     })),null,2));
-    return intent.checks.some(c => caseBinding(intent,mappings,c)?.blocked || !mappingReady(intent,mappings,c)) ? 2 : 0;
+    return intent.checks.some(c => caseBinding(intent,mappings,c)?.blocked || !mappingReady(intent,mappings,c) || needsLoginMapping(c.account)) ? 2 : 0;
   }
-  if (yaml && [arg,html].some(output => output && [resolve(path),resolve(dirname(path),mappingName)]
+  const reportArguments = command === "run" ? [arg,html] : command === "replay" ? [extra,html] : [];
+  if (reportArguments.some(output => output && [resolve(path),resolve(dirname(path),mappingName),resolve(dirname(path),"credentials.env")]
       .some(input => input.toLowerCase() === resolve(output).toLowerCase())))
-    throw Error("Choose report paths separate from YAML intent and UI mappings.");
+    throw Error("Choose report paths separate from YAML intent, UI mappings and credentials.");
+  if (command === "run") console.error("Loading project. Checking configuration and credential availability...");
   const raw = await readFile(path, "utf8");
   const parsed = yaml ? undefined : JSON.parse(raw);
-  const config = yaml ? await compileIntent(path) : parsed?.schemaVersion === 3 ? uiProject.parse(parsed) : project.parse(parsed);
+  const intent = yaml ? await readIntent(path) : undefined;
+  const mappings = intent ? (await readMappings(path)).mappings : undefined;
+  if (intent && mappings)
+    projectOverview(path,intent,mappings,console.error,
+      createReports || onboardingSignal ? "JSON and HTML in the project's results folder." :
+        [arg,html].filter(Boolean).map(file => basename(file!)).join(" and "));
+  const config = intent && mappings ? intentProject(intent,mappings) :
+    parsed?.schemaVersion === 3 ? uiProject.parse(parsed) : project.parse(parsed);
   let execution: ExecutionPlan;
   let adapterVersion: string;
   if (config.schemaVersion === 3) {
@@ -135,6 +201,49 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
     console.log(JSON.stringify(planned.map(c => ({...c,mode:execution.mode})), null, 2));
     return planned.some((c) => c.missing.length) ? 2 : 0;
   }
+  if (command === "run" && execution.mode === "observe") {
+    const accounts = new Set(execution.cases.flatMap(plan => [plan.rule.subject,...plan.steps.map(step => step.profile)]));
+    const profiles = execution.project.profiles.filter(profile => accounts.has(profile.id));
+    const missing = profiles.flatMap(profile => unavailableLoginCredentials(profile) ?? []);
+    const unfinished = intent && mappings && intent.checks.some(check =>
+      !caseBinding(intent,mappings,check)?.blocked && !mappingReady(intent,mappings,check));
+    if (intent && basename(path) === intentName && !onboardingSignal && !nonInteractive && interactive() && (missing.length || unfinished)) {
+      return withTerminal(menuTerminal,async terminal => {
+        const prompts = new Prompts(terminal.io,terminal.signal,true);
+        let next;
+        try {
+          next = await prompts.choose("run.setup","Complete the missing credentials or UI mappings before running these checks.",
+            ["setup","menu","finish"],"setup",true,{
+              setup:"Finish project setup",menu:"Return to the main menu",finish:"Save progress and exit",
+            });
+        } catch (error) {
+          if (error instanceof Cancelled || error instanceof Back || terminal.signal.aborted) return 0;
+          throw error;
+        }
+        if (next === "menu") throw new ReturnToMenu();
+        if (next === "finish") return 0;
+        return onboard(terminal.io,terminal.signal,(_path,_json,_html,sessions) =>
+          execute(originalArgs,terminal.signal,sessions,createReports,terminal),undefined,true,true,dirname(path),intent);
+      });
+    }
+    if (missing.length) {
+      for (const error of missing) console.error(error.message);
+      console.error(`Prepare the credentials with npm.cmd run ac -- onboard "${dirname(resolve(path))}"`);
+    }
+    const blocked = profiles.filter(profile => missingLoginMapping(profile) && !unavailableLoginCredentials(profile));
+    if (blocked.length) {
+      if (intent && !onboardingSignal && !nonInteractive && interactive()) {
+        const answer = await withTerminal(menuTerminal,terminal =>
+          recoverIntentLogin(new Prompts(terminal.io,terminal.signal,true),path,intent,
+            sessions => execute(originalArgs,terminal.signal,sessions,createReports,terminal)));
+        if (answer === "menu") throw new ReturnToMenu();
+        return answer;
+      }
+      console.error("Setup blocked for "+blocked.map(profile => profile.id).join(", ")+
+        ". Login form mapping is missing. Authentication and dependent permission checks were not attempted.");
+      console.error(`Map the sign-in form with npm.cmd run ac -- onboard "${dirname(resolve(path))}"`);
+    }
+  }
   const runId = randomUUID();
   const started = Date.now();
   const evidence = new Map<string, Observation>();
@@ -157,7 +266,8 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
   };
   let error: string | undefined;
   const abort = new AbortController();
-  const signal = onboardingSignal ? AbortSignal.any([onboardingSignal,abort.signal]) : abort.signal;
+  const parentSignal = onboardingSignal ?? menuTerminal?.signal;
+  const signal = parentSignal ? AbortSignal.any([parentSignal,abort.signal]) : abort.signal;
   const stop = () => abort.abort();
   const ipcStop = (message: unknown) => { if (message === "cancel") stop(); };
   if (process.send) process.on("message", ipcStop);
@@ -165,11 +275,12 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
   process.once("SIGTERM", stop);
   try {
     if (command === "run") {
+      if (execution.mode === "execute") console.error("Running checks...");
       await executePlan(
         execution,
         runId,
         record,
-        signal,live,
+        signal,live,nonInteractive,console.error,menuTerminal,
       );
     } else {
       const file = z
@@ -187,8 +298,9 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
         evidence.set(obs.caseId, obs);
       }
     }
-  } catch {
-    error = "Execution or evidence loading failed";
+  } catch (failure) {
+    error = failure instanceof Unavailable && failure.code === "manual_login_required" ? failure.message : "Execution or evidence loading failed";
+    if (failure instanceof Unavailable && failure.code === "manual_login_required") console.error(error);
     if (command === "replay") evidence.clear();
   } finally {
     process.removeListener("message", ipcStop);
@@ -238,10 +350,12 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
   console.log(`${counts.planned} planned cases across ${counts.accounts} accounts in ${(report.durationMs/1000).toFixed(1)} seconds.`);
   console.log(`${counts.passed} passed, ${counts.failed} failed, ${counts.incomplete} incomplete. Cases with incomplete coverage: ${counts.incompleteCoverage}.`);
   console.log(`Outcome ${caseOutcome(report)}. Coverage ${complete ? "complete" : "incomplete"}.`);
+  console.log("PASS means behavior matched. FAIL means it differed. INCOMPLETE means verification could not finish.");
   if (execution.mode === "observe") console.log("UI observations do not test API enforcement or resulting data changes.");
   let writeFailed = false;
+  console.error("Saving reports...");
   try {
-    await save(output, report, Boolean(onboardingSignal));
+    await save(output, report, true);
     console.log("JSON evidence saved to "+resolve(output));
   } catch {
     writeFailed = true;
@@ -249,7 +363,7 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
   }
   if (html) {
     try {
-      await saveText(html, renderHTML(report), Boolean(onboardingSignal));
+      await saveText(html, renderHTML(report), true);
       console.log("Readable HTML report saved to "+resolve(html));
     } catch {
       writeFailed = true;
@@ -258,11 +372,28 @@ async function main(args = process.argv.slice(2), onboardingSignal?:AbortSignal,
   }
   return failed ? 1 : complete && !writeFailed ? 0 : 2;
 }
-main()
-  .then((code) => {
-    process.exitCode = code;
-  })
-  .catch((err: unknown) => {
+async function entry() {
+  const args = process.argv.slice(2);
+  if (args.length || !interactive()) {
+    try { return await main(args); }
+    catch (error) { if (!(error instanceof ReturnToMenu)) throw error; }
+  }
+  return withTerminal(undefined,async terminal => {
+    let status = 0;
+    while (!terminal.signal.aborted) {
+      const action = await menu(terminal);
+      if (!action) break;
+      try { status = await main(action,undefined,undefined,terminal); }
+      catch (error) {
+        if (!(error instanceof ReturnToMenu)) { showError(error); status = 2; }
+      }
+      if (!terminal.signal.aborted) terminal.io.show("Returning to the main menu.");
+    }
+    return status;
+  });
+}
+
+function showError(err:unknown) {
     console.error(
       err instanceof SyntaxError
         ? "Invalid JSON"
@@ -281,5 +412,9 @@ main()
             ? err.message
             : "Unexpected error",
     );
-    process.exitCode = 2;
-  });
+}
+
+entry().then(code => { process.exitCode = code; }).catch(error => {
+  showError(error);
+  process.exitCode = 2;
+});

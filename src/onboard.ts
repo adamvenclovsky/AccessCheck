@@ -1,10 +1,11 @@
-import { PickerClosed } from "./onboard-picker.js";
-import { bindingKey, caseBinding, compileIntent, expectedLabels, intentEnvironment, intentName, intentProfile, intentSummary, intentTemplate,
-  mappingName, mappingReady, readIntent, readMappings, scopeKey, sessionKey, workspaceBinding, workspaceBindingKey, type Intent } from "./intent.js";
+import { PickerClosed, retryControlSelection, ruleFor, select } from "./onboard-picker.js";
+import { bindingKey, caseBinding, expectedLabels, intentEnvironment, intentName, loginKey, intentProfile, intentProject, intentTemplate,
+  mappingName, mappingReady, readIntent, readMappings, scopeKey, sessionKey, workspaceBinding, workspaceBindingKey, type Intent, type IntentMappings } from "./intent.js";
+import { inspectLoginForm, missingLoginMapping, unavailableLoginCredentials, type RecoverLoginPage } from "./form-login.js";
 import { LiveSessions } from "./live-sessions.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { z } from "zod";
@@ -14,9 +15,11 @@ import { Back, Cancelled, Prompts, type OnboardIO } from "./onboard-input.js";
 import { mapContainer, mapElement } from "./onboard-locators.js";
 import { identityRecovery, ReviewIdentity, visualElement, visualIdentity } from "./onboard-visual.js";
 import { save, saveText } from "./reporting.js";
-import { browserContext, diagnosticURL, fragmentOnly, identityVisit, isPageFailure, launchUI, navigate, navigationProblem,
+import { credentialFileStatus, missingCredentials, reloadProjectCredentials, withProjectCredentials, writeCredentialTemplate } from "./credentials.js";
+import { projectOverview, reportPaths, unquotePath, unusedSignInSettings } from "./project-workflow.js";
+import { browserContext, checkPage, diagnosticURL, fragmentOnly, identityVisibleOn, identityVisit, isPageFailure, launchUI, navigate, navigationProblem,
   reader, Unavailable, verifyIdentity, visitDetail } from "./ui-observation.js";
-import { element, locator, observationPlan, uiProject, uiShape, targetPath, validOrigin, validUIPath, type Screen, type UIProject } from "./ui-project.js";
+import { element, locator, observationPlan, uiProject, uiShape, targetPath, validOrigin, validUIPath, type LoginBindings, type Screen, type UIProject } from "./ui-project.js";
 
 const checks = ["enabled","disabled","notVisible","visible","hidden","absent"] as const;
 const behavior = {visible:"Visible",enabled:"Visible and usable",disabled:"Visible but unavailable",
@@ -65,6 +68,50 @@ const original = "original login context";
 class ReloadWorkspaceIntent extends Error {
   constructor(readonly intent:Intent) { super("Workspace intent reloaded"); }
 }
+class LoginFieldsMapped extends Error {}
+
+async function prepareCredentials(prompts:Prompts,folder:string,profiles:DraftProfile[],required:Set<string>,reloaded:(names:Set<string>)=>void) {
+  const formProfiles = profiles.filter(profile => profile.form);
+  const names = [...new Set(formProfiles.flatMap(profile => Object.values(profile.form!.credentials)))];
+  const path = join(folder,"credentials.env");
+  prompts.show(`Open ${path} in your editor. Keep it beside checks.yaml. CI can supply the same variables through its environment.`);
+  prompts.show("Use single or double quotes around values that contain # or spaces. Do not enter credentials at AccessCheck prompts.");
+  for (;;) {
+    const affected = formProfiles.filter(profile => unavailableLoginCredentials(profile));
+    for (const profile of affected) {
+      const required = missingCredentials(profile.form!.credentials);
+      prompts.show(`Account ${profile.id} cannot sign in until these variables have values: ${required.join(", ")}.`);
+      if (required.some(name => process.env[name] !== undefined))
+        prompts.show("An empty process environment variable takes precedence over the file. Set it before launching AccessCheck or unset it in the parent shell and reopen this project.");
+    }
+    const status = await credentialFileStatus(folder,names);
+    const write = !status.exists ? "create" : status.missingNames.length ? "append" : undefined;
+    const options = [...(write ? [write] : []),"reload",...(affected.some(profile => required.has(profile.id)) ? [] : ["continue"]),"finish"];
+    const action = await prompts.choose("intent.credentials","Prepare credentials for automatic sign-in",options,"finish",true,{
+      create:"Create credentials.env with the required variable names",
+      append:"Append missing variable names to credentials.env",
+      reload:"I have edited credentials.env — reload and check",
+      continue:"Return to project setup",
+      finish:"Save progress and exit",
+    });
+    if (action === "finish") return false;
+    if (action === "continue") return true;
+    try {
+      if (action === "create" || action === "append") {
+        await writeCredentialTemplate(folder,names,action === "append");
+        prompts.show(`Fill in the empty entries in ${path}, save it, then choose reload.`);
+      } else {
+        reloaded(await reloadProjectCredentials(folder,names));
+        if (!formProfiles.some(profile => required.has(profile.id) && unavailableLoginCredentials(profile))) {
+          prompts.show("Credentials available for the configured checks; availability alone does not verify sign-in. A local file is optional when the environment supplies the values.");
+          return true;
+        }
+      }
+    } catch {
+      prompts.show("AccessCheck could not update or reload credentials.env. Check that the file is readable and writable, then try again.");
+    }
+  }
+}
 
 class PreparedFailure extends Unavailable {
   constructor(readonly profile:string, readonly url:string, error:Unavailable) {
@@ -81,7 +128,7 @@ async function exists(path:string) {
 
 async function privateDirectory(input:string) {
   const checkout = await realpath(fileURLToPath(new URL("../",import.meta.url)));
-  const directory = resolve(input.replace(/^"(.*)"$/u,"$1"));
+  const directory = resolve(unquotePath(input));
   function inside(path:string) {
     const sub = relative(checkout,path);
     return !sub || (!isAbsolute(sub) && sub !== ".." && !sub.startsWith(".."+sep));
@@ -118,8 +165,154 @@ async function updateFile(path:string, previous:string, content:unknown) {
   }
 }
 
+async function saveIntentMappings(path:string, previous:string|undefined, mappings:IntentMappings) {
+  const file = join(dirname(path),mappingName);
+  if (previous !== undefined) return updateFile(file,previous,mappings);
+  await save(file,mappings,true);
+  return readFile(file,"utf8");
+}
+
+async function pickIntentLogin(prompts:Prompts,page:Page,profile:DraftProfile,saveBindings:(bindings:LoginBindings)=>Promise<void>,allowSignIn = true) {
+  prompts.show("Chromium is open for visual mapping. Select the username or email input, password input and sign-in button on the same page.");
+  const bindings = {} as LoginBindings;
+  for (const field of ["username","password","submit"] as const) {
+    for (;;) {
+      const node = await select(prompts,page,`login-${field}`,undefined,undefined,profile.expectedIdentity);
+      try {
+        const binding = await ruleFor(page,page,node,field === "submit");
+        if (!binding) throw new Unavailable(`Could not uniquely map the login ${field}. Select a more specific field.`,"login_mapping_invalid");
+        bindings[field] = binding;
+        if (field === "submit") await inspectLoginForm(page,profile,bindings);
+        break;
+      } catch (error) {
+        if (field !== "submit" || !(error instanceof Unavailable) ||
+            error.code !== "login_mapping_invalid") throw error;
+        prompts.show(error.message);
+        await retryControlSelection(prompts);
+      } finally { await node.dispose(); }
+    }
+  }
+  prompts.signal.throwIfAborted();
+  await saveBindings(bindings);
+  if (!allowSignIn || unavailableLoginCredentials(profile)) {
+    prompts.show("Login fields mapped; credentials still needed. Prepare or reload credentials.env to continue.");
+    throw new LoginFieldsMapped();
+  }
+  const next = await prompts.choose("intent.login.submit",
+    `AccessCheck can now fill and submit the form for ${profile.id} using the configured credentials.`,
+    ["submit","finish"],"finish",true,{submit:"Sign in with the mapped form",finish:"Save the mapping and exit"});
+  if (next === "finish") throw new Cancelled();
+  return bindings;
+}
+
+export async function recoverIntentLogin(prompts:Prompts,path:string,intent:Intent,
+  run:(sessions:LiveSessions)=>Promise<number>,launch:LaunchBrowser = () => launchUI(false)):Promise<number|"menu"> {
+  class LeaveSetup extends Error { constructor(readonly destination:"menu"|"finish") { super(); } }
+  class ReloadSetup extends Error { constructor(readonly updated:Intent) { super(); } }
+  prompts.show("Automatic sign-in is selected, but AccessCheck does not yet know which fields contain the username and password or which button signs you in. Your existing permission-check mappings are preserved.");
+  const labels = {map:"Map the sign-in form now",retry:"Retry login setup",menu:"Return to the main menu",finish:"Save and exit",run:"Run the requested checks"};
+  try {
+    const choice = await prompts.choose("run.login-missing","How would you like to continue?",
+      ["map","menu","finish"],"finish",true,labels);
+    if (choice !== "map") return choice === "menu" ? "menu" : 0;
+    let reloads = 0;
+    const navigationSettings = (value:Intent) => JSON.stringify([intentEnvironment(value).baseURL,
+      intentEnvironment(value).ignoreHTTPSErrors,value.login?.page,value.login?.timeout_ms]);
+    const recoverNavigation:RecoverLoginPage = async (failure,page,available) => {
+      prompts.show(failure.detail ?? failure.message);
+      if (!page.isClosed()) await page.bringToFront().catch(() => {});
+      if (!available.retry) prompts.show("The navigation retry is unavailable or has already been used.");
+      const navigationLabels = {...labels,retry:"Retry opening the configured sign-in page",
+        reload:"I have edited checks.yaml — reload and retry",recheck:"Recheck the application tab and continue if the login form is visible"};
+      for (;;) {
+        const action = await prompts.choose("run.login-navigation","Inspect the open application tab if available. How would you like to continue?",
+          [...(available.retry ? ["retry"] : []),...(reloads < 2 ? ["reload"] : []),
+            ...(available.recheck ? ["recheck"] : []),"menu","finish"],"finish",true,navigationLabels);
+        if (action === "retry" || action === "recheck") return action;
+        if (action === "reload") {
+          let updated:Intent;
+          try { updated = await readIntent(path); }
+          catch (error) {
+            prompts.show(error instanceof Error ? error.message : "Could not read checks.yaml.");
+            continue;
+          }
+          if (navigationSettings(updated) === navigationSettings(intent)) {
+            prompts.show("The login address, timeout and HTTPS settings are unchanged. Use the available retry or choose another action.");
+            continue;
+          }
+          if (!updated.checks.some(check => (updated.accounts[check.account]?.sign_in ?? updated.application.sign_in) === "form")) {
+            prompts.show("The updated checks no longer use form sign-in. Return to the menu or reopen the project to use the new mode.");
+            continue;
+          }
+          throw new ReloadSetup(updated);
+        }
+        throw new LeaveSetup(action === "menu" ? "menu" : "finish");
+      }
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const environment = intentEnvironment(intent);
+      const accounts = [...new Set(intent.checks.map(check => check.account))];
+      const {mappings,snapshot} = await readMappings(path);
+      const profiles = accounts.map(account => intentProfile(intent,mappings,account));
+      const profile = profiles.find(missingLoginMapping) ?? profiles.find(account => account.authMode === "form")!;
+      const identity = identityVisit(intentProject(intent,mappings),profile.id);
+      let mapped = !missingLoginMapping(profile);
+      const sessions = new LiveSessions(prompts,launch);
+      try {
+        try {
+          await sessions.page(environment,profile,page => pickIntentLogin(prompts,page,profile,async bindings => {
+            (mappings.loginForms ??= {})[loginKey(intent)] = bindings;
+            await saveIntentMappings(path,snapshot,mappings);
+            mapped = true;
+          }),recoverNavigation,identity &&
+            (page => identityVisibleOn(page,new URL(identity.path,environment.baseURL).href,identity.screen,profile.expectedIdentity)));
+          const current = await readIntent(path);
+          const updated = (await readMappings(path)).mappings;
+          if (current.checks.some(check => missingLoginMapping(intentProfile(current,updated,check.account)))) {
+            mapped = false;
+            throw new Unavailable("The current project is missing a login form mapping. Review any changes to checks.yaml and reopen the project.",
+              "login_mapping_missing");
+          }
+        } catch (error) {
+          if (error instanceof LeaveSetup) return error.destination === "menu" ? "menu" : 0;
+          if (error instanceof ReloadSetup) {
+            intent = error.updated;
+            reloads++;
+            attempt = -1;
+            continue;
+          }
+          if (prompts.signal.aborted || error instanceof Cancelled || error instanceof Back && !(error instanceof PickerClosed)) throw error;
+          prompts.show(error instanceof Unavailable ? error.detail ?? error.message : error instanceof PickerClosed ? error.message :
+            "The login mapping could not be completed. Check the browser and whether the project files changed.");
+          const canRetry = !attempt && !(error instanceof Unavailable && error.code === "login_unsupported");
+          if (error instanceof Unavailable && error.code === "login_unsupported")
+            prompts.show("Review the sign-in page and mapping, or use manual sign-in for this flow.");
+          else if (canRetry) prompts.show("You can retry login setup once. Your existing permission-check mappings are preserved.");
+          else prompts.show("Login setup remains unresolved. Your existing permission-check mappings are preserved.");
+          const action = await prompts.choose("run.login-recovery","How would you like to continue?",
+            [...(canRetry ? ["retry"] : []),...(mapped && !(error instanceof Unavailable && error.code === "login_unsupported") ? ["run"] : []),"menu","finish"],"finish",true,labels);
+          if (action === "retry") continue;
+          if (action === "run") return await run(sessions);
+          return action === "menu" ? "menu" : 0;
+        }
+        prompts.show("The sign-in form mapping is saved and available for the requested run.");
+        const action = await prompts.choose("run.login-ready","The requested run is ready to start.",
+          ["run","menu","finish"],"finish",true,labels);
+        if (action === "run") return await run(sessions);
+        return action === "menu" ? "menu" : 0;
+      } finally { await sessions.close(); }
+    }
+    return 0;
+  } catch (error) {
+    if (!(error instanceof Cancelled || error instanceof Back || prompts.signal.aborted)) throw error;
+    prompts.show("Login mapping stopped. Previously saved files are preserved.");
+    return 0;
+  }
+}
+
 class Onboarding {
   private readonly live:LiveSessions;
+  private mapLogin?: (page:Page,profile:DraftProfile)=>Promise<LoginBindings>;
   private browser?:Browser;
   private draftSnapshot = "";
   private saveIntentProgress?: (draft:Draft)=>Promise<void>;
@@ -157,10 +350,13 @@ class Onboarding {
 
   private async onPreparedPage<T>(environment:UIProject["environment"], profile:DraftProfile, url:string,
     visit:(page:Page)=>Promise<T>) {
-    if (profile.authMode === "manual") {
+    if (profile.authMode === "manual" || profile.authMode === "form") {
       try {
-        const page = await this.live.page(environment,profile);
-        await navigate(page,url,"manual sign-in window");
+        const page = await this.live.page(environment,profile,this.mapLogin ? page => this.mapLogin!(page,profile) : undefined);
+        const verification = profile.authMode === "form" ? "automatic form sign-in" : "manual sign-in window";
+        if (profile.form && page.url() === url && new URL(profile.form.page,environment.baseURL).href === url)
+          await checkPage(page,url,verification,"not evaluated");
+        else await navigate(page,url,verification);
         return await visit(page);
       } catch (error) {
         this.signal.throwIfAborted();
@@ -262,7 +458,7 @@ class Onboarding {
     const visit = identityVisit(project.data,profileId);
     if (!visit) throw Error("This profile is unused by the selected suite. Select a scenario or prerequisite that uses it before refreshing here.");
     const profile = project.data.profiles.find(p => p.id === profileId)!;
-    if (profile.authMode === "manual") {
+    if (profile.authMode === "manual" || profile.authMode === "form") {
       this.prompts.show(`Account ${profile.expectedIdentity} signs in at the start of doctor or run. Open the saved project with either command in PowerShell.`);
       return 0;
     }
@@ -440,7 +636,7 @@ class Onboarding {
           value => id.safeParse(value).success && other?.id !== value,"Use a different short name, for example reader.");
         const expectedIdentity = await this.prompts.ask("identity."+index,"What name or account ID does the application show when this person is signed in?",
           previous?.expectedIdentity,value => Boolean(value) && other?.expectedIdentity !== value,"Enter the visible name for this account, for example Morgan Vale.");
-        const authMode = await this.mode(name,previous?.authMode);
+        const authMode = await this.mode(name,previous?.authMode === "form" ? undefined : previous?.authMode);
         return {id:name,expectedIdentity,authMode,storageState:previous?.expectedIdentity === expectedIdentity ? previous.storageState : undefined};
       });
       if (index === 0 && previous && previous.expectedIdentity !== draft.profiles[index].expectedIdentity) {
@@ -577,16 +773,20 @@ Check the YAML expectation or the application's active workspace.`);
   }
 
   private async mapVisual(draft:Draft,profile:DraftProfile, alternatives?:DraftProfile[],reload?:()=>Promise<Intent>) {
+    this.prompts.show("AccessCheck uses a visible Chromium window to map UI elements.");
     const target = draft.target!;
     const url = new URL(target.path,draft.environment.baseURL).href;
+    const verification = profile.authMode === "form" ? "automatic form sign-in" :
+      profile.authMode === "manual" ? "manual sign-in window" : restored;
     const ready = await this.onPreparedPage(draft.environment,profile,url,async page => {
       this.prompts.show(`You are preparing a check on ${diagnosticURL(url)}. Use the page containing the control you want to test.`);
       if (!draft.elements.some(e => e.id === "identity"))
         await this.keepSelection(draft,await visualIdentity(this.prompts,page,profile.expectedIdentity));
-      try { await verifyIdentity(page,url,this.screen(draft),profile.expectedIdentity,draft.environment.timeoutMs,this.signal,profile.authMode === "manual" ? "manual sign-in window" : restored); }
+      try { await verifyIdentity(page,url,this.screen(draft),profile.expectedIdentity,draft.environment.timeoutMs,this.signal,verification); }
       catch (error) {
         this.signal.throwIfAborted();
-        if (!(error instanceof Unavailable) || isPageFailure(error.code) || profile.authMode === "manual" && error.code === "text_mismatch") throw error;
+        if (!(error instanceof Unavailable) || isPageFailure(error.code) ||
+            (profile.authMode === "manual" || profile.authMode === "form") && error.code === "text_mismatch") throw error;
         const explanation = error.code === "container_ambiguous" || error.code === "element_ambiguous" ?
           "It now matches more than one place." : error.code === "text_mismatch" ?
             "The selected area shows a different signed-in name." : "The name or its surrounding area is missing or hidden.";
@@ -594,7 +794,11 @@ Check the YAML expectation or the application's active workspace.`);
         this.prompts.show(`[${error.code}] ${error.detail ?? error.message}`);
         await identityRecovery(this.prompts,false,error.code === "text_mismatch");
         await this.keepSelection(draft,await visualIdentity(this.prompts,page,profile.expectedIdentity));
-        await verifyIdentity(page,url,this.screen(draft),profile.expectedIdentity,draft.environment.timeoutMs,this.signal,profile.authMode === "manual" ? "manual sign-in window" : restored);
+        await verifyIdentity(page,url,this.screen(draft),profile.expectedIdentity,draft.environment.timeoutMs,this.signal,verification);
+      }
+      if (profile.authMode === "form") {
+        this.live.markVerified(draft.environment,profile);
+        this.prompts.show(`Signed-in identity verified for ${profile.id}; continuing with UI mapping.`);
       }
       const tasks = ["ready",...(target.workspace || target.contextText ? ["context" as const] : []),
         ...(target.kind !== "page" ? ["object" as const] : [])] as const;
@@ -635,7 +839,8 @@ Check the YAML expectation or the application's active workspace.`);
       if (other) await this.prepareIntentAccount(draft,other);
       else { await this.enterAccount(draft,1); other = draft.profiles[1]!; }
       await this.onPreparedPage(draft.environment,other,url,async page => {
-        const verification = other.authMode === "manual" ? "manual sign-in window" : restored;
+        const verification = other.authMode === "form" ? "automatic form sign-in" :
+          other.authMode === "manual" ? "manual sign-in window" : restored;
         const screen = this.screen(draft);
         try {
           await verifyIdentity(page,url,screen,other.expectedIdentity,draft.environment.timeoutMs,this.signal,verification);
@@ -739,7 +944,7 @@ Check the YAML expectation or the application's active workspace.`);
         break;
       }
       case "authentication": {
-        for (const profile of draft.profiles) profile.authMode = await this.mode(profile.expectedIdentity,profile.authMode);
+        for (const profile of draft.profiles) profile.authMode = await this.mode(profile.expectedIdentity,profile.authMode === "form" ? undefined : profile.authMode);
         const candidate = join(this.directory,candidateName);
         if (draft.prerequisites === "advanced" && await exists(candidate)) {
           const before = await readFile(candidate,"utf8");
@@ -951,7 +1156,7 @@ Check the YAML expectation or the application's active workspace.`);
   }
 
   private async prepareIntentAccount(draft:Draft,profile:DraftProfile) {
-    if (profile.authMode === "manual" || profile.storageState) return;
+    if (profile.authMode === "manual" || profile.authMode === "form" || profile.storageState) return;
     const file = `session-${profile.id}-${randomUUID()}.json`;
     const {state} = await this.capture(draft.environment,profile);
     await save(join(this.directory,file),state,true);
@@ -959,19 +1164,20 @@ Check the YAML expectation or the application's active workspace.`);
     await this.checkpoint(draft);
   }
 
-  private async startIntent(path:string) {
+  private async startIntent(path:string,validatedIntent?:Intent) {
     if (!await exists(path)) {
       await saveText(path,intentTemplate,true);
       this.prompts.show("Created "+path+". Open it in your editor. Set the site, account, page, control and expected behavior.");
     }
-    let intent:Intent;
-    for (;;) {
+    let validated = validatedIntent;
+    while (!validated) {
       const next = await this.prompts.choose("intent.validate","Save your edited YAML in your editor, then continue.",
         ["validate","finish"],"finish",true,{validate:"I have filled in the file. Validate and continue",finish:"Save and exit. I will continue later"});
       if (next === "finish") return 0;
-      try { intent = await readIntent(path); break; }
+      try { validated = await readIntent(path); }
       catch (error) { this.prompts.show(error instanceof Error ? error.message : "Could not read the YAML. Edit the file and retry."); }
     }
+    let intent:Intent = validated;
     const unchangedRetries = new Set<string>();
     let resume:IntentAction|undefined;
     for (;;) {
@@ -1017,17 +1223,24 @@ Check the YAML expectation or the application's active workspace.`);
     const environment = intentEnvironment(intent);
     const {mappings,snapshot} = await readMappings(path);
     let previous = snapshot;
-    const mappingPath = join(this.directory,mappingName);
     const profiles = Object.keys(intent.accounts).map(account => intentProfile(intent,mappings,account));
     const persist = async () => {
       for (const p of profiles) if (p.storageState) mappings.sessions[sessionKey(intent,p.id)] = p.storageState;
-      if (previous === undefined) {
-        await save(mappingPath,mappings,true);
-        previous = await readFile(mappingPath,"utf8");
-      } else previous = await updateFile(mappingPath,previous,mappings);
+      previous = await saveIntentMappings(path,previous,mappings);
     };
+    const used = new Set(intent.checks.map(check => check.account));
+    const usedProfiles = profiles.filter(profile => used.has(profile.id));
+    this.mapLogin = (page,profile) => pickIntentLogin(this.prompts,page,profile,async bindings => {
+      (mappings.loginForms ??= {})[loginKey(intent)] = bindings;
+      for (const account of profiles) if (account.form) account.form.bindings = bindings;
+      await persist();
+    },!usedProfiles.some(unavailableLoginCredentials));
+    const formProfile = usedProfiles.find(p => p.authMode === "form");
     const savedProfiles = profiles.filter(p => p.authMode === "saved");
-    this.prompts.show(intentSummary(intent));
+    const unused = unusedSignInSettings(intent);
+    projectOverview(path,intent,mappings,line => this.prompts.show(line),"Run now saves JSON and HTML in the project's results folder.");
+    if (formProfile && !usedProfiles.some(unavailableLoginCredentials))
+      this.prompts.show("Credentials are available. A local file is optional when the environment supplies them. AccessCheck verifies sign-in separately.");
     const summary = (check:Intent["checks"][number],index:number) =>
       `Case ${index+1} of ${intent.checks.length}. ${check.description}. Account ${check.account} (${intent.accounts[check.account]!.identity}). ${check.control} should be ${expectedLabels[check.expect]} on ${diagnosticURL(new URL(check.page,environment.baseURL).href)}.`;
     for (const [index,check] of intent.checks.entries()) this.prompts.show(summary(check,index));
@@ -1039,23 +1252,75 @@ Check the YAML expectation or the application's active workspace.`);
       const pending = intent.checks.filter(c => !caseBinding(intent,mappings,c)?.blocked && !mappingReady(intent,mappings,c));
       const pendingAction = resume;
       resume = undefined;
-      const options = ["run","map",...(savedProfiles.length ? ["refresh"] : []),"finish"];
-      const action = pendingAction && options.includes(pendingAction.kind) ? pendingAction.kind : continueMapping && pending.length ? "map" :
-        await this.prompts.choose("intent.action","What would you like to do?",options,mappingFailed ? "finish" : pending.length ? "map" : "run",true,
-          {run:"Run now",map:"Continue mapping",refresh:"Refresh a saved sign-in",finish:"Save and exit"});
+      const credentialsMissing = usedProfiles.some(unavailableLoginCredentials);
+      const loginMappingMissing = usedProfiles.some(missingLoginMapping);
+      const reviewable = intent.checks.filter(check => caseBinding(intent,mappings,check));
+      const options = [...(!credentialsMissing ? [...(!pending.length && !loginMappingMissing ? ["run"] : []),"map",...(reviewable.length ? ["review"] : [])] : []),
+        ...(profiles.some(profile => profile.form) ? ["credentials"] : []),...(formProfile ? ["login"] : []),...(unused.length ? ["edit-sign-in"] : []),
+        ...(savedProfiles.length ? ["refresh"] : []),"finish"];
+      const automatic = pendingAction && options.includes(pendingAction.kind) ? pendingAction.kind :
+        continueMapping && pending.length && !credentialsMissing ? "map" : undefined;
+      if (!automatic) {
+        const blocked = intent.checks.filter(check => caseBinding(intent,mappings,check)?.blocked === "workspace").length;
+        this.prompts.show(`${intent.checks.length-pending.length-blocked} UI cases mapped; ${blocked} intentionally blocked by workspace mismatch; ${pending.length} awaiting mapping.`);
+        if (credentialsMissing) this.prompts.show("Prepare the missing credentials to continue UI mapping or run the checks. You can also save the sign-in field mapping before entering credentials.");
+      }
+      const action = automatic ??
+        await this.prompts.choose("intent.action","What would you like to do?",options,
+          credentialsMissing ? "credentials" : mappingFailed ? "finish" : unused.length ? "edit-sign-in" : pending.length ? "map" : formProfile?.form && !formProfile.form.bindings ? "login" : "run",true,
+          {run:"Run now",map:"Continue mapping",login:"Map or replace the sign-in form",
+            review:"Review or replace a UI mapping",credentials:"Prepare or reload credentials.env",
+            "edit-sign-in":"Edit sign-in mode in checks.yaml",refresh:"Refresh a saved sign-in",finish:"Save and exit"});
       if (action === "finish") return 0;
+      if (action === "credentials") {
+        if (!await prepareCredentials(this.prompts,this.directory,profiles,used,names => {
+          for (const profile of profiles) {
+            if (profile.form && Object.values(profile.form.credentials).some(name => names.has(name)))
+              this.live.resetFormFailure(environment,profile);
+          }
+        })) return 0;
+        mappingFailed = false;
+        continue;
+      }
+      if (action === "edit-sign-in") {
+        this.prompts.show(`Open ${path}. To change only the affected account, set sign_in under that account. The application setting supplies the default. Save the file when done.`);
+        for (;;) {
+          const next = await this.prompts.choose("intent.sign-in.reload","Ready to check the edited settings?",
+            ["reload","finish"],"finish",true,{reload:"Reload checks.yaml",finish:"Save and exit"});
+          if (next === "finish") return 0;
+          let updated:Intent;
+          try { updated = await readIntent(path); }
+          catch (error) {
+            this.prompts.show(error instanceof Error ? error.message : "Could not read checks.yaml.");
+            continue;
+          }
+          throw new ReloadWorkspaceIntent(updated);
+        }
+      }
       if (action === "run") {
-        await compileIntent(path);
-        const base = join(this.directory,"observation-"+randomUUID());
-        this.prompts.show("Reports will be saved to "+base+".json and "+base+".html. These checks observe UI behavior.");
+        const output = reportPaths(this.directory);
         remember({kind:"run"});
         let failure:Unavailable|undefined;
         this.live.onCertificateFailure = error => { failure = error; };
         try {
-          const result = await this.run(path,base+".json",base+".html",this.live);
+          const result = await this.run(path,output.json,output.html,this.live);
           if (failure) throw failure;
           return result;
         } finally { this.live.onCertificateFailure = undefined; }
+      }
+      if (action === "login" && formProfile?.form) {
+        await this.live.discard(environment,formProfile);
+        const previousBindings = formProfile.form.bindings;
+        formProfile.form.bindings = undefined;
+        try { await this.live.page(environment,formProfile,page => this.mapLogin!(page,formProfile)); }
+        catch (error) {
+          if (error instanceof LoginFieldsMapped) continue;
+          formProfile.form.bindings ??= previousBindings;
+          if (!(error instanceof Unavailable) || error.code === "certificate_error") throw error;
+          this.prompts.show(error.detail ?? error.message);
+          mappingFailed = true;
+        }
+        continue;
       }
       if (action === "refresh") {
         const account = pendingAction?.kind === "refresh" && savedProfiles.some(p => p.id === pendingAction.account) ? pendingAction.account :
@@ -1078,8 +1343,11 @@ Check the YAML expectation or the application's active workspace.`);
         }
         continue;
       }
-      const selected = pendingAction?.kind === "map" && intent.checks.some(c => c.id === pendingAction.caseId) ? pendingAction.caseId :
-        pending[0]?.id ?? await this.prompts.choose("intent.check","Which case should be mapped again?",intent.checks.map(c => c.id));
+      const replacing = action === "review";
+      const selected = replacing ? await this.prompts.choose("intent.check","Which saved UI mapping should be replaced?",
+        reviewable.map(c => c.id),undefined,true,Object.fromEntries(reviewable.map(c => [c.id,`${c.description} (${c.account})`]))) :
+        pendingAction?.kind === "map" && intent.checks.some(c => c.id === pendingAction.caseId) ? pendingAction.caseId :
+          pending[0]?.id ?? await this.prompts.choose("intent.check","Which case should be mapped again?",intent.checks.map(c => c.id));
       remember({kind:"map",caseId:selected});
       const check = intent.checks.find(c => c.id === selected)!;
       const scope = scopeKey(intent,check);
@@ -1091,7 +1359,7 @@ Check the YAML expectation or the application's active workspace.`);
       const identitySeed = !seed && reusable.find(b => b.identityScope === identityScope && b.elements.some(e => e.id === "identity"));
       const priorIdentity = identitySeed ? identitySeed.elements.find(e => e.id === "identity") : undefined;
       const profile = profiles.find(p => p.id === check.account)!;
-      const elements = pending.length || pendingAction?.kind === "map" || existing?.blocked ? (seed?.elements.filter(e => e.id !== "control" || seed.key === key || seed === existing) ??
+      const elements = !replacing && (pending.length || pendingAction?.kind === "map" || existing?.blocked) ? (seed?.elements.filter(e => e.id !== "control" || seed.key === key || seed === existing) ??
         (priorIdentity ? [priorIdentity] : [])) : [];
       const containers = seed?.containers.slice() ??
         (identitySeed ? identitySeed.containers.filter(c => c.id === priorIdentity?.within) : []);
@@ -1099,17 +1367,18 @@ Check the YAML expectation or the application's active workspace.`);
         target:{path:check.page,kind:check.item ? "item" : "page",objectText:check.item,contextText:check.workspace ?? undefined},
         controlLabel:check.control,containers,elements,expectations:[],readyText:elements.some(e => e.id === "ready") ? seed?.readyText : undefined};
       let blocked: "workspace"|undefined;
-      this.saveIntentProgress = async current => {
+      const saveProgress = async (current:Draft) => {
         this.signal.throwIfAborted();
         mappings.bindings[check.id] = {key,scope,identityScope,workspaceBinding:workspaceBindingKey(intent,check),blocked,readyText:current.readyText,containers:current.containers,elements:current.elements};
         await persist();
       };
+      this.saveIntentProgress = replacing ? async () => {} : saveProgress;
       this.prompts.show(summary(check,intent.checks.indexOf(check))+" Select evidence in the preview. Selection does not activate the control.");
       const map = async () => {
         await this.prepareIntentAccount(draft,profile);
         const ready = await this.mapVisual(draft,profile,profiles.filter(p => p.id !== profile.id),() => readIntent(path));
         blocked = ready ? undefined : "workspace";
-        await this.checkpoint(draft);
+        await saveProgress(draft);
       };
       mappingFailed = false;
       continueMapping = false;
@@ -1134,6 +1403,7 @@ Check the YAML expectation or the application's active workspace.`);
           }
           mappingFailed = true;
           this.prompts.show((error.detail ?? error.message)+" Mapping is still incomplete. You can save and exit, check the page address or edit the YAML and resume.");
+          if (profile.form) this.prompts.show("Use Prepare or reload credentials.env if the sign-in values need changing.");
         } else if (error instanceof Back) {
           mappingFailed = true;
           this.prompts.show(error instanceof PickerClosed ? error.message+" Confirmed mappings have been saved." : "Selection canceled. Confirmed mappings have been saved.");
@@ -1142,11 +1412,11 @@ Check the YAML expectation or the application's active workspace.`);
     }
   }
 
-  async start(intentFirst = false) {
+  async start(intentFirst = false,validatedIntent?:Intent) {
     try {
       const intent = join(this.directory,intentName);
       if (intentFirst && (await exists(intent) || !await exists(this.projectPath) && !await exists(this.draftPath)))
-        return await this.startIntent(intent);
+        return await this.startIntent(intent,validatedIntent);
       if (await exists(this.projectPath)) return await this.existing();
       const draft = await this.loadDraft();
       if (draft.prerequisites === "advanced" && await exists(join(this.directory,candidateName)))
@@ -1290,7 +1560,8 @@ Check the YAML expectation or the application's active workspace.`);
   }
 }
 
-export async function onboard(io:OnboardIO, signal:AbortSignal, run:Run, launch:LaunchBrowser = () => launchUI(false),visual = true,intentFirst = false) {
+export async function onboard(io:OnboardIO, signal:AbortSignal, run:Run, launch:LaunchBrowser = () => launchUI(false),
+  visual = true,intentFirst = false,selectedFolder?:string,validatedIntent?:Intent) {
   const prompts = new Prompts(io,signal,intentFirst);
   try {
     prompts.show(intentFirst ? "Write your checks in YAML, map the UI in Chromium, then run them." : "Create or resume a reusable AccessCheck project.");
@@ -1298,6 +1569,9 @@ export async function onboard(io:OnboardIO, signal:AbortSignal, run:Run, launch:
     prompts.show("AccessCheck observes UI elements without performing their business actions. Private files are saved in your chosen folder. You can resume there later.");
     prompts.show("At any question, enter ? or help for an example, back to review an earlier answer, or cancel to save completed answers and exit. The colon forms also work.");
     if (!intentFirst) prompts.show('To check a saved project from PowerShell, use node dist/cli.js doctor "C:\\AccessCheck Projects\\Reading Room\\project.json". Doctor is an AccessCheck subcommand.');
+    const setup = async (directory:string) => withProjectCredentials(directory,async () =>
+      await new Onboarding(prompts,directory,run,launch,visual).start(intentFirst,validatedIntent) ?? 2);
+    if (selectedFolder !== undefined) return await setup(await privateDirectory(selectedFolder));
     while (true) {
       try {
         prompts.show("A. Choose a folder for a new or saved project");
@@ -1307,7 +1581,7 @@ export async function onboard(io:OnboardIO, signal:AbortSignal, run:Run, launch:
           prompts.show(`${error instanceof Error ? error.message : "Could not open that folder."} Try a folder such as C:\\AccessCheck Projects\\Reading Room, or enter cancel.`);
         });
         if (!directory) continue;
-        return await new Onboarding(prompts,directory,run,launch,visual).start(intentFirst) ?? 2;
+        return await setup(directory);
       } catch (error) {
         if (!(error instanceof Back)) throw error;
         prompts.show("Choose a new folder or enter the folder of your saved project.");

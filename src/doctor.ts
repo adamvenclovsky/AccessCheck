@@ -1,10 +1,11 @@
-import { compileIntent, isIntentFile } from "./intent.js";
-import { Back, Cancelled } from "./onboard-input.js";
+import { intentProject, isIntentFile, readIntent, readMappings } from "./intent.js";
+import { projectOverview } from "./project-workflow.js";
+import { Back, Cancelled, type TerminalSession } from "./onboard-input.js";
 import type { LiveSessions } from "./live-sessions.js";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Observation } from "./evaluation.js";
-import { collectUI, isPageFailure } from "./ui-observation.js";
+import { collectUI, isPageFailure, Unavailable } from "./ui-observation.js";
 import { observationPlan, uiProject, type UIProject } from "./ui-project.js";
 
 type Diagnostic = {
@@ -21,22 +22,25 @@ const labels:Record<string,string> = {
   context:"Active context", objectContext:"Object's owning context",
 };
 
-export async function inspectProject(project:UIProject, path:string, signal:AbortSignal,live?:LiveSessions):Promise<Diagnostic[]> {
+export async function inspectProject(project:UIProject, path:string, signal:AbortSignal,live?:LiveSessions,nonInteractive = false,
+  progress?:(message:string)=>void,terminal?:TerminalSession):Promise<Diagnostic[]> {
   const observations = new Map<string,Observation>();
   const diagnostics:Diagnostic[] = [];
   const plans = observationPlan(project);
   const profiles = new Set(plans.flatMap(plan => [plan.rule.subject,...plan.steps.map(step => step.profile)]));
   for (const profile of project.profiles) {
-    if (!profiles.has(profile.id) || signal.aborted || profile.authMode === "manual") continue;
+    if (!profiles.has(profile.id) || signal.aborted || (profile.authMode ?? "saved") !== "saved") continue;
     const file = profile.storageState ? await stat(resolve(dirname(path),profile.storageState)).catch(() => undefined) : undefined;
     if (!file?.isFile()) diagnostics.push({level:"blocker",code:"session_file_unavailable",profile:profile.id,
       message:`Profile ${profile.id}. Saved session file is unavailable. Check storageState or capture a new session.`});
   }
   try {
-    await collectUI(project,path,plans,obs => observations.set(obs.caseId,obs),signal,"diagnose",live);
+    await collectUI(project,path,plans,obs => observations.set(obs.caseId,obs),signal,"diagnose",live,nonInteractive,progress,terminal);
   } catch (error) {
-    if (live && (error instanceof Cancelled || error instanceof Back)) throw error;
-    if (!signal.aborted) diagnostics.push({level:"blocker",code:"diagnostics_incomplete",
+    if (error instanceof Unavailable && error.code === "manual_login_required")
+      diagnostics.push({level:"blocker",code:error.code,message:error.message});
+    else if (live && (error instanceof Cancelled || error instanceof Back)) throw error;
+    else if (!signal.aborted) diagnostics.push({level:"blocker",code:"diagnostics_incomplete",
       message:"Live checks could not finish. Check that Playwright Chromium is installed and can start."});
   }
   for (const obs of observations.values()) {
@@ -57,7 +61,9 @@ export async function inspectProject(project:UIProject, path:string, signal:Abor
       if (code === "text_mismatch") {
         const prefix = element+" text ";
         explanation = (detail ? detail+" " : "")+`expected ${JSON.stringify(row.expected.slice(prefix.length))}, observed ${JSON.stringify(row.observed)}.`;
-        if (layer === "identity") explanation += " Check the account and capture a new session if necessary.";
+        if (layer === "identity") explanation += project.profiles.find(p => p.id === profile)?.authMode === "form" ?
+          " Check which account the configured environment variables sign in as." :
+          " Check the account and capture a new session if necessary.";
       }
       diagnostics.push({level,code,caseId:obs.caseId,profile,element,step:row.step?.id,
         message:`Profile ${profile}${row.step ? ", step "+row.step.id : ""}. ${label}: ${explanation}`});
@@ -67,15 +73,22 @@ export async function inspectProject(project:UIProject, path:string, signal:Abor
   return diagnostics;
 }
 
-export async function doctor(path:string, json:boolean, signal:AbortSignal) {
+export async function doctor(path:string, json:boolean, signal:AbortSignal,nonInteractive = false,terminal?:TerminalSession) {
   let diagnostics:Diagnostic[];
+  const progress = console.error;
   try {
-    if (isIntentFile(path)) diagnostics = await inspectProject(await compileIntent(path),path,signal);
+    progress("Loading project. Checking configuration and credential availability...");
+    if (isIntentFile(path)) {
+      const intent = await readIntent(path);
+      const {mappings} = await readMappings(path);
+      projectOverview(path,intent,mappings,progress,"Readiness checks only. Run checks to save permission reports.");
+      diagnostics = await inspectProject(intentProject(intent,mappings),path,signal,undefined,nonInteractive,progress,terminal);
+    }
     else {
       const raw:unknown = JSON.parse(await readFile(path,"utf8"));
       const project = uiProject.safeParse(raw);
       diagnostics = project.success
-        ? await inspectProject(project.data,path,signal)
+        ? await inspectProject(project.data,path,signal,undefined,nonInteractive,progress,terminal)
         : project.error.issues.map(issue => ({level:"blocker",code:"invalid_configuration",
           message:`${issue.path.join(".") || "Project"}: ${issue.message} Doctor requires a version 3 UI observation project.`}));
     }
@@ -83,6 +96,10 @@ export async function doctor(path:string, json:boolean, signal:AbortSignal) {
     diagnostics = [{level:"blocker",code:"invalid_configuration",message:isIntentFile(path) && error instanceof Error ?
       error.message : "Could not read the project as JSON. Check the file path and syntax."}];
   }
+  return readinessOutput(diagnostics,json);
+}
+
+export function readinessOutput(diagnostics:Diagnostic[],json:boolean) {
   const ready = !diagnostics.some(d => d.level === "blocker");
   if (json) console.log(JSON.stringify({kind:"ui-readiness",schemaVersion:1,ready,diagnostics},null,2));
   else {

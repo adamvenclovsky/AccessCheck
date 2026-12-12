@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -253,11 +254,12 @@ test("fragment review pins the inspected route for onboarding, doctor and run",a
   for (const [path,expected] of [[target,2],[saved.target.path,0]]) {
     project.fixtures[0].path = path;
     await write(projectPath,project);
-    for (const args of [["doctor",projectPath],["run",projectPath,join(directory,"run.json")]]) {
+    const output = join(directory,`run-${randomUUID()}.json`);
+    for (const args of [["doctor",projectPath],["run",projectPath,output]]) {
       const result = await exec(process.execPath,["dist/cli.js",...args]).catch(error => error);
       expect(result.code ?? 0).toBe(expected);
     }
-    const report = await read(join(directory,"run.json"));
+    const report = await read(output);
     expect(report.complete).toBe(expected === 0);
     expect(report.cases[0].checks.find(c => c.group === "permission").outcome).toBe(expected ? "NOT_RUN" : "PASS");
   }
@@ -454,16 +456,18 @@ test("YAML expands stable account and target cases and workspace prerequisites b
     ["reader","journals","mapped"],["operator","journals","needs mapping"],
     ["reader","servers","needs mapping"],["operator","servers","needs mapping"]]);
   expect(intent.checks.filter(c => mappingReady(intent,prior,c))).toHaveLength(1);
-  const reportPath = join(directory,"expanded.json");
-  expect((await exec(process.execPath,["dist/cli.js","run",path,reportPath]).catch(e => e)).code).toBe(2);
+  const partialReport = join(directory,"expanded-partial.json");
+  expect((await exec(process.execPath,["dist/cli.js","run",path,partialReport]).catch(e => e)).code).toBe(2);
   const current = await seedMappings(path,intent);
   mode = "grouped";
-  await exec(process.execPath,["dist/cli.js","run",path,reportPath]);
-  expect((await read(reportPath)).cases).toHaveLength(4);
+  const completeReport = join(directory,"expanded-complete.json");
+  await exec(process.execPath,["dist/cli.js","run",path,completeReport]);
+  expect((await read(completeReport)).cases).toHaveLength(4);
 
   mode = "grouped-denied";
-  expect((await exec(process.execPath,["dist/cli.js","run",path,reportPath]).catch(e => e)).code).toBe(2);
-  const blocked = await read(reportPath);
+  const blockedReport = join(directory,"expanded-blocked.json");
+  expect((await exec(process.execPath,["dist/cli.js","run",path,blockedReport]).catch(e => e)).code).toBe(2);
+  const blocked = await read(blockedReport);
   expect(blocked.failed).toBe(false);
   expect(blocked.cases.map(c => c.checks.find(r => r.group === "permission").outcome))
     .toEqual(["PASS","PASS","NOT_RUN","NOT_RUN"]);
@@ -653,7 +657,7 @@ async function permissionAcceptance() {
 }
 
 async function permissionReport(path,trace = false) {
-  const output = join(directory,"permission-evidence.json");
+  const output = join(directory,`permission-evidence-${randomUUID()}.json`);
   const result = await exec(process.execPath,["dist/cli.js","run",path,output],{
     env:{...process.env,ACCESSCHECK_UI_TRACE:trace ? "1" : "0"},
   }).catch(error => error);

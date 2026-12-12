@@ -1,34 +1,43 @@
 # AccessCheck
 
-AccessCheck compares observed application behavior with permission expectations supplied by a tester. Use a version 3 project to check what each account can see or use on a prepared screen. Profiles can reuse saved sign-in for unattended runs or keep a manually authenticated Chromium window for one invocation. Manual mode requires an interactive desktop. The visual picker maps elements without activating their business actions. A UI result establishes what the interface displays. Server authorization and resulting application state require independent evidence.
+AccessCheck compares observed application behavior with permission expectations supplied by a tester. Use a version 3 project to check what each account can see or use on a prepared screen. Choose manual sign-in for an interactive desktop, saved sign-in for applications that accept a restored session, or form sign-in for unattended runs against a standard username and password form. The visual picker maps elements without activating their business actions. A UI result establishes what the interface displays. Server authorization and resulting application state require independent evidence.
 
 ## Install and start
 
-Use Node.js 22.21 or later in the 22.x series. From the repository root in PowerShell, run:
+Use Node.js 22.21 or later in the 22.x series. Install dependencies and Chromium once from the repository root in PowerShell, then open AccessCheck.
 
 ```powershell
 npm.cmd ci
 npx.cmd playwright install chromium
-npm.cmd run build
-npm.cmd run onboard
+npm.cmd run ac
 ```
 
-Choose a private project folder outside the checkout. For a new project, onboarding creates a commented checks.yaml. List the test accounts for each check in an array such as `accounts: [reader]`. Validate the file, map the UI in Chromium, then run. HTTPS certificate validation is enabled by default. For an approved test site with an untrusted certificate, edit `application.ignore_https_errors` and use the wizard?s **I have edited checks.yaml. Validate and retry** option. To resume, enter the same folder. Keep session files, configuration, and reports private. The [first-check walkthrough](docs/first-ui-permission-check.md) covers a fictional local application, account setup, target selection, recovery and reporting. The [configuration reference](docs/ui-observation.md) covers direct JSON configuration, supported checks, ordered prerequisites and limitations.
+Use **Set up or update a project** to create or edit `checks.yaml` and map the application controls. Choose a private project folder outside the checkout. **Run checks** compares observed permissions and saves reports. **Check project readiness** diagnoses setup and sign-in blockers. **Exit** closes AccessCheck. The `ac` command builds automatically each time. On Linux, use `npm` and `npx` in place of `npm.cmd` and `npx.cmd`.
+
+The [first-check walkthrough](docs/first-ui-permission-check.md) covers a fictional local application, account setup, target selection and certificate recovery. The [configuration reference](docs/ui-observation.md) covers direct JSON configuration, supported checks and limitations.
 
 The [manual acceptance walkthrough](docs/manual-acceptance.md) uses the same fictional app to exercise page readiness, report outcomes, and recovery.
 
 ## Commands and results
 
 ```powershell
-$Project = 'C:\private-qa\checks.yaml'
-node dist/cli.js validate $Project
-node dist/cli.js plan $Project
-node dist/cli.js doctor $Project --json
-node dist/cli.js run $Project results/run.json --html results/run.html
+$Project = 'C:\private-qa\project'
+npm.cmd run ac -- onboard $Project
+npm.cmd run ac -- run $Project
+npm.cmd run ac -- doctor $Project
+npm.cmd run ac -- run $Project --non-interactive
 $LASTEXITCODE
 ```
 
-Validation and planning are offline. Doctor checks live readiness for version 3. Run evaluates the suite against the tester's expectations. JSON and optional self-contained HTML record coverage and findings separately. An unavailable prerequisite leaves dependent permission checks unexecuted.
+Folder runs write uniquely named JSON and HTML reports in the project's `results` folder. Keep reports, mappings, session files and credentials private. Readiness is a setup check. Run compares observed permissions against the tester's expectations. An unavailable prerequisite leaves dependent permission checks unexecuted.
+
+Use `--non-interactive` with `run` or `doctor` in CI. It accepts form and saved sign-in and rejects plans that require manual sign-in. Form accounts can read values from `credentials.env` next to `checks.yaml`. Process environment variables take precedence, so CI can inject its own secrets. If the overview says the form settings are unused for an account, check its effective `sign_in` mode. Set it to `form` if you intended automatic login, then reopen setup to map the form. See the [form sign-in walkthrough](docs/first-ui-permission-check.md#unattended-form-sign-in).
+
+If an interactive run finds a missing login mapping, choose **Map the sign-in form now**, then **Run the requested checks**. Existing permission mappings are kept. An unattended run reports the affected checks as incomplete and prints the setup command. It can still run independent checks.
+
+If credentials or UI mappings are missing, choose **Finish project setup**. Onboarding can create a private `credentials.env` with blank entries for the configured variable names. Fill the file in your editor and reload it in the same wizard. Then continue mapping the application using the signed-in account.
+
+The main menu returns after each action. Choose **Exit** when you are done. Standalone commands finish after reporting their result. If the login page cannot open or render, follow the [login setup recovery steps](docs/first-ui-permission-check.md#recover-login-page-setup).
 
 | Exit | Meaning |
 |---|---|
@@ -36,9 +45,22 @@ Validation and planning are offline. Doctor checks live readiness for version 3.
 | 1 | Demonstrated mismatch, including a finding alongside incomplete coverage |
 | 2 | Invalid input or incomplete execution without a demonstrated mismatch |
 
+### Advanced commands
+
+Use the direct Node CLI for offline validation, explicit report filenames, and clean machine-readable output. Build once after code changes. Use new paths for explicit report outputs.
+
+```powershell
+npm.cmd run build
+$Intent = Join-Path $Project 'checks.yaml'
+node dist/cli.js validate $Intent
+node dist/cli.js plan $Intent
+node dist/cli.js doctor $Project --json --non-interactive
+node dist/cli.js run $Intent (Join-Path $Project 'ci.json') --html (Join-Path $Project 'ci.html') --non-interactive
+```
+
 ## Configuration and execution model
 
-The TypeScript CLI validates the project and builds a plan from the selected suite. In observation mode the runner opens isolated Playwright contexts using the configured profiles. It verifies the prepared address, identity, readiness, and required workspace, object and preconditions before recording permission evidence. Session paths resolve relative to the project file. Report destinations resolve from the calling directory.
+The TypeScript CLI validates the project and builds a plan from the selected suite. In observation mode the runner opens isolated Playwright contexts using the configured profiles. It verifies the prepared address, identity, readiness, and required workspace, object and preconditions before recording permission evidence. Session paths resolve relative to the project file. Explicit report paths resolve from the calling directory.
 
 Versions 1 and 2 use execution adapters for the managed or standalone demo. The adapters verify independent browser and API subjects, isolate fixtures by channel, observe initial and resulting state, and attempt cleanup. Version 1 supports title expectations. Version 2 compares named scalar fields with exact equality. Missing evidence makes a check inconclusive. The evaluator preserves a demonstrated contradiction even when other evidence is missing. Reports are written through temporary sibling files, JSON before HTML.
 

@@ -21,12 +21,11 @@ Open a second PowerShell terminal in the checkout. Assign the printed path to `$
 
 ```powershell
 $ProjectDir = 'C:\Users\you\AppData\Local\AccessCheck\Acceptance-20260101-120000'
-$Checks = Join-Path $ProjectDir 'checks.yaml'
 $State = Join-Path $ProjectDir 'demo-state.txt'
-npm.cmd run onboard
+npm.cmd run ac -- onboard $ProjectDir
 ```
 
-Enter that folder, validate and choose **Continue mapping**. For the editor sign in as **Morgan Vale**. For the reader sign in as **Rae Finch**. Map the signed-in name, **Document library** heading, **Field notes** workspace, and **Create document** button. The editor sees an enabled button and the reader sees a disabled button. Toggle **Help** in the picker for selection instructions. Confirm in the preview. To try resuming, choose **Save and exit** in a preview, then reopen the same folder and continue mapping. After both cases are mapped, choose **Run now**.
+Validate the project and choose **Continue mapping**. For the editor sign in as **Morgan Vale**. For the reader sign in as **Rae Finch**. Map the signed-in name, **Document library** heading, **Field notes** workspace, and **Create document** button. The editor sees an enabled button and the reader sees a disabled button. Toggle **Help** in the picker for selection instructions. Confirm in the preview. To try resuming, choose **Save and exit** in a preview, then reopen the same folder and continue mapping. After both cases are mapped, choose **Run now**.
 
 ## Four report outcomes
 
@@ -40,8 +39,7 @@ For each row, set the state using `Set-Content $State 'normal'` with the actual 
 | `loading` | `visible-disabled` | `not-visible` | One failed, one incomplete | 1 |
 
 ```powershell
-$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-node dist/cli.js run $Checks (Join-Path $ProjectDir "run-$Stamp.json") --html (Join-Path $ProjectDir "run-$Stamp.html")
+npm.cmd run ac -- run $ProjectDir
 $LASTEXITCODE
 ```
 
@@ -89,7 +87,7 @@ If two cases with the same control report different states, keep the same YAML a
 
 ```powershell
 $env:ACCESSCHECK_UI_TRACE = '1'
-npm.cmd run onboard
+npm.cmd run ac -- onboard $ProjectDir
 Remove-Item Env:ACCESSCHECK_UI_TRACE
 ```
 

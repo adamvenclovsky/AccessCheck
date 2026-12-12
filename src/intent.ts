@@ -4,17 +4,18 @@ import { dirname, extname, join } from "node:path";
 import { isAlias, parseDocument, visit } from "yaml";
 import { z } from "zod";
 import { id } from "./core.js";
-import { targetPath, uiShape, validOrigin, type UIProject } from "./ui-project.js";
+import { credentialRefs, loginBindings, loginTimeout, targetPath, uiShape, validOrigin, type UIProject } from "./ui-project.js";
 
 const required = z.string().trim().min(1);
-const signIn = z.enum(["manual","saved"]);
+const signIn = z.enum(["manual","saved","form"]);
 const expectation = z.enum(["visible-enabled","visible-disabled","not-visible"]);
 const target = z.strictObject({id,page:required,control:required});
 export const intentSchema = z.strictObject({
   version:z.literal(1),
   name:required,
   application:z.strictObject({url:required,sign_in:signIn.optional(),ignore_https_errors:z.boolean().optional()}),
-  accounts:z.record(id,z.strictObject({identity:required,sign_in:signIn.optional()})),
+  login:z.strictObject({page:required,timeout_ms:loginTimeout.optional()}).optional(),
+  accounts:z.record(id,z.strictObject({identity:required,sign_in:signIn.optional(),credentials:credentialRefs.optional()})),
   workspaces:z.record(id,z.strictObject({name:required})).optional(),
   checks:z.array(z.strictObject({id,description:required,accounts:z.array(id).min(1),
     page:required.optional(),control:required.optional(),targets:z.array(target).min(1).optional(),
@@ -36,7 +37,7 @@ name: Document permissions  # A name for this project.
 
 application:
   url: https://app.example.test  # Replace with the site origin from the address bar.
-  sign_in: manual  # Optional. manual (default) or saved.
+  sign_in: manual  # manual (default), saved (reuse a session file), or form (unattended login).
   # Keep false for sites with trusted HTTPS certificates.
   # For a test site your team approves using with an untrusted certificate, set true.
   ignore_https_errors: false
@@ -57,6 +58,26 @@ checks:
     # visible-enabled: the control is visible and enabled.
     # not-visible: the control is hidden or absent after prerequisites pass.
 
+# For unattended form sign-in, replace application and accounts with these
+# sections, and add login at the root. Keep the checks above.
+# application:
+#   url: https://app.example.test
+#   sign_in: form
+#   ignore_https_errors: false
+# login:
+#   page: /sign-in
+#   timeout_ms: 30000  # Optional login stage limit. Range 1 to 120000 ms.
+# accounts:
+#   reader:
+#     identity: Morgan Vale
+#     credentials:
+#       username_env: AC_READER_USERNAME  # Variable names, never credential values.
+#       password_env: AC_READER_PASSWORD
+#
+# Set the values in your environment or in credentials.env next to this file.
+# Keep credentials.env private. Values already in the environment take precedence.
+# Setup can create the file with the names above. Use quotes around values with # or spaces.
+#
 # A check uses page + control or targets, never both.
 # Accounts, workspace and expect apply to every target.
 # Targets are independent page observations.
@@ -97,7 +118,7 @@ export const expectedLabels = {"visible-enabled":"visible and enabled","visible-
 const screen = uiShape.shape.screens.element;
 const binding = z.strictObject({key:required,scope:required,identityScope:required.optional(),workspaceBinding:required.optional(),blocked:z.literal("workspace").optional(),readyText:required.optional(),containers:z.array(screen.shape.containers.element),
   elements:z.array(screen.shape.elements.element)});
-const mappingSchema = z.strictObject({version:z.literal(1),bindings:z.record(id,binding),sessions:z.record(z.string(),required)});
+const mappingSchema = z.strictObject({version:z.literal(1),bindings:z.record(id,binding),sessions:z.record(z.string(),required),loginForms:z.record(z.string(),loginBindings).optional()});
 export type IntentMappings = z.infer<typeof mappingSchema>;
 export async function readMappings(path:string) {
   const snapshot = await readFile(join(dirname(path),mappingName),"utf8").catch(error => {
@@ -146,6 +167,16 @@ export async function readIntent(path:string):Promise<Intent> {
   const intent = result.data;
   if (!validOrigin(intent.application.url)) throw Error("application.url must be an HTTPS origin or an HTTP loopback origin. Put the page path in the check.");
   if (!Object.keys(intent.accounts).length) throw Error("Define at least one account under accounts.");
+  if (intent.login) {
+    const page = intent.login.page.startsWith("/") && targetPath(intent.login.page,intent.application.url);
+    if (!page) throw Error("login.page must be a same-origin path without sign-in data.");
+    intent.login.page = page;
+  }
+  for (const [label,account] of Object.entries(intent.accounts)) {
+    if ((account.sign_in ?? intent.application.sign_in) !== "form") continue;
+    if (!intent.login) throw Error(`Account ${label} uses form sign-in. Set login.page.`);
+    if (!account.credentials) throw Error(`Account ${label} uses form sign-in. Set credentials.username_env and credentials.password_env.`);
+  }
   const ids = new Set<string>();
   const cases:IntentCheck[] = [];
   const caseIds = new Set<string>();
@@ -193,9 +224,14 @@ export function intentSummary(intent:Intent) {
     count(intent.checks.length,"executable case","executable cases")].join(", ")+".";
 }
 
+export const loginKey = (intent:Intent) => key([intent.application.url,intent.login?.page]);
+
 export function intentProfile(intent:Intent,mappings:IntentMappings,account:string):UIProject["profiles"][number] {
-  const {identity,sign_in} = intent.accounts[account]!;
-  return {id:account,expectedIdentity:identity,authMode:sign_in ?? intent.application.sign_in ?? "manual",
+  const {identity,sign_in,credentials} = intent.accounts[account]!;
+  const authMode = sign_in ?? intent.application.sign_in ?? "manual";
+  return {id:account,expectedIdentity:identity,authMode,
+    form:authMode === "form" && intent.login && credentials ?
+      {page:intent.login.page,credentials,bindings:mappings.loginForms?.[loginKey(intent)],timeoutMs:intent.login.timeout_ms} : undefined,
     storageState:mappings.sessions[sessionKey(intent,account)]};
 }
 export function intentEnvironment(intent:Intent):UIProject["environment"] {
@@ -222,6 +258,10 @@ export function mappingReady(intent:Intent,mappings:IntentMappings,check:IntentC
 export async function compileIntent(path:string):Promise<UIProject> {
   const intent = await readIntent(path);
   const {mappings} = await readMappings(path);
+  return intentProject(intent,mappings);
+}
+
+export function intentProject(intent:Intent,mappings:IntentMappings):UIProject {
   const ids = [...new Set(intent.checks.map(c => c.account))];
   return {
     schemaVersion:3,environment:intentEnvironment(intent),

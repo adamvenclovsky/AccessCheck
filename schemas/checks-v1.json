@@ -21,7 +21,8 @@
           "type": "string",
           "enum": [
             "manual",
-            "saved"
+            "saved",
+            "form"
           ]
         },
         "ignore_https_errors": {
@@ -30,6 +31,24 @@
       },
       "required": [
         "url"
+      ],
+      "additionalProperties": false
+    },
+    "login": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "page"
       ],
       "additionalProperties": false
     },
@@ -50,8 +69,27 @@
             "type": "string",
             "enum": [
               "manual",
-              "saved"
+              "saved",
+              "form"
             ]
+          },
+          "credentials": {
+            "type": "object",
+            "properties": {
+              "username_env": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "password_env": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              }
+            },
+            "required": [
+              "username_env",
+              "password_env"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

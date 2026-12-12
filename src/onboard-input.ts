@@ -86,6 +86,7 @@ export function terminalIO(signal:AbortSignal,output:NodeJS.WriteStream = stdout
   };
   return {io,signal:active,close:() => terminal.close()};
 }
+export type TerminalSession = ReturnType<typeof terminalIO>;
 
 export class Prompts {
   private formState?:{answers:{id:string;value:string}[]; cursor:number; edit?:{id:string;value:string}};
