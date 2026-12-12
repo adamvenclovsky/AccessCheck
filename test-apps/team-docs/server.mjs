@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const bugMode = process.env.BUG_MODE;
-const styles = 'body{font:16px/1.5 system-ui,sans-serif;max-width:880px;margin:2rem auto;padding:0 1rem;color:#172033;background:#f5f7fb}header,nav,article,main{background:#fff;border:1px solid #dce2ed;border-radius:8px;padding:1rem;margin:1rem 0}header,nav{display:flex;gap:1rem;align-items:center}header [data-testid=identity]{font-weight:700}article{display:inline-block;vertical-align:top;min-width:250px}button{padding:.5rem .8rem;margin:.5rem .5rem .5rem 0}button:disabled{opacity:.55}a{color:#1457a6}';
+const styles = 'body{font:16px/1.5 system-ui,sans-serif;max-width:880px;margin:2rem auto;padding:0 1rem;color:#172033;background:#f5f7fb}header,nav,article,main{background:#fff;border:1px solid #dce2ed;border-radius:8px;padding:1rem;margin:1rem 0}header,nav{display:flex;gap:1rem;align-items:center}nav{gap:1.25rem}nav a{padding:.25rem 0}header [data-testid=identity]{font-weight:700}article{display:inline-block;vertical-align:top;min-width:250px;border:1px solid #cbd5e1;box-shadow:0 1px 3px #17203312}button{padding:.5rem .8rem;margin:.5rem .5rem .5rem 0}button:disabled{opacity:.55}a{color:#1457a6}';
 const users = {
   alice: { password: 'alice-pass', token: 'teamdocs-alice-token', role: 'admin', workspace: 'Marketing', verified: true },
   bob: { password: 'bob-pass', token: 'teamdocs-bob-token', role: 'member', workspace: 'Marketing', verified: true },
@@ -36,11 +36,20 @@ const server = createServer(async (req, res) => {
   const name = userFor(req);
   if (req.method === 'POST' && url.pathname === '/login') {
     let raw = ''; for await (const part of req) raw += part;
-    let body; try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'Invalid JSON' }); }
-    if (!users[body.username] || users[body.username].password !== body.password) return json(res, 401, { error: 'Invalid username or password' });
+    let body;
+    try { body = (req.headers['content-type'] ?? '').includes('application/json') ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw)); }
+    catch { return json(res, 400, { error: 'Invalid login request' }); }
+    if (!users[body.username] || users[body.username].password !== body.password) {
+      if ((req.headers['content-type'] ?? '').includes('application/json')) return json(res, 401, { error: 'Invalid username or password' });
+      res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Invalid username or password');
+    }
     const sid = randomBytes(24).toString('hex'); sessions.set(sid, body.username);
-    res.writeHead(200, { 'set-cookie': `teamdocs_session=${sid}; HttpOnly; SameSite=Lax; Path=/`, 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ user: body.username }));
+    const cookie = `teamdocs_session=${sid}; HttpOnly; SameSite=Lax; Path=/`;
+    if ((req.headers['content-type'] ?? '').includes('application/json')) {
+      res.writeHead(200, { 'set-cookie': cookie, 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ user: body.username }));
+    }
+    res.writeHead(303, { 'set-cookie': cookie, location: '/documents' }); return res.end();
   }
   if (req.method === 'POST' && url.pathname === '/logout') {
     const sid = /(?:^|;\s*)teamdocs_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]; sessions.delete(sid);
@@ -94,4 +103,4 @@ const server = createServer(async (req, res) => {
   res.writeHead(404); res.end('Not found');
 });
 const port = Number(process.env.PORT || 4176);
-server.listen(port, '127.0.0.1', () => console.log(`Team Docs running at http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`Team Docs running at http://127.0.0.1:${server.address().port}`));
