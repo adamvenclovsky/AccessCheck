@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { spawn, execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -72,6 +72,13 @@ test("Team Docs UI checks pass healthy app, detect UI regression, and block fail
         result = { code: Number(error.code), stdout: error.stdout, stderr: error.stderr };
       }
       const report = JSON.parse(await readFile(reportPath, "utf8"));
+      // CI may preserve these reports on failure. They contain only fictional Team Docs data.
+      if (process.env.TEAM_DOCS_DIAGNOSTICS_DIR) {
+        const diagnostics = resolve(process.env.TEAM_DOCS_DIAGNOSTICS_DIR);
+        await mkdir(diagnostics, { recursive: true });
+        await copyFile(reportPath, join(diagnostics, `team-docs-${variant.mode ?? "healthy"}.json`));
+        await copyFile(htmlPath, join(diagnostics, `team-docs-${variant.mode ?? "healthy"}.html`));
+      }
       const outcomes = report.cases.map(item => ({id:item.caseId,failed:item.checks.filter(row => row.outcome === "FAIL").map(row => row.layer),incomplete:item.checks.filter(row => row.outcome === "INCONCLUSIVE").map(row => row.layer)}));
       expect(result.code ?? 0, `${variant.mode ?? "healthy"} run failed:\n${result.stderr ?? ""}\n${JSON.stringify(outcomes)}`).toBe(variant.expected);
       if (variant.expected === 0) expect(report).toMatchObject({ complete: true, failed: false });

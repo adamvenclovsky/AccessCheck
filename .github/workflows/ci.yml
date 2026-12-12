@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-typecheck:
+    name: Build and typecheck (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+
+  unit-tests:
+    name: Unit and other integration tests (${{ matrix.os }})
+    needs: build-and-typecheck
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        if: runner.os == 'Linux'
+      - run: npx playwright install chromium
+        if: runner.os == 'Windows'
+      - run: npm run build
+      - run: npx playwright test --grep-invert "Team Docs UI checks"
+
+  team-docs-integration:
+    name: Team Docs integration (${{ matrix.os }})
+    needs: build-and-typecheck
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        if: runner.os == 'Linux'
+      - run: npx playwright install chromium
+        if: runner.os == 'Windows'
+      - run: npm run build
+      - name: Run Team Docs integration test
+        run: npx playwright test tests/team-docs.integration.test.mjs
+        env:
+          TEAM_DOCS_DIAGNOSTICS_DIR: test-results/team-docs-diagnostics
+      - name: Upload fictional Team Docs diagnostic reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: team-docs-diagnostics-${{ runner.os }}
+          path: test-results/team-docs-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
