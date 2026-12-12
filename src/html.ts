@@ -1,26 +1,6 @@
 import { caseOutcome, summarizeCases } from "./evaluation.js";
-import type { Rule } from "./core.js";
-import type { Observation, evaluate } from "./evaluation.js";
+import type { Case, Report } from "./report-model.js";
 
-type Case = ReturnType<typeof evaluate> & {
-  caseId?: string;
-  mode?: string;
-  fixture?: string;
-  rule: Rule;
-  expectedSubject?: string;
-  presentation?:{description:string;target:string;control:string};
-  observation?: Observation;
-  missing: string[];
-};
-interface Report {
-  cases: Case[];
-  runId: string;
-  mode: string;
-  complete: boolean;
-  failed: boolean;
-  error?: string;
-  durationMs?:number;
-}
 
 function escape(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
