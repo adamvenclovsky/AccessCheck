@@ -1,0 +1,5 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Team Docs sign in</title><link rel="stylesheet" href="/style.css"></head>
+<body><main aria-label="Sign in"><h1>Team Docs</h1><p>Sign in with a demo account.</p><form id="login-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" data-testid="username"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" data-testid="password"><button type="submit" data-testid="sign-in">Sign in</button><p role="status" data-testid="login-status"></p></form></main>
+<script>document.querySelector('#login-form').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.currentTarget);const r=await fetch('/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});if(r.ok)location='/documents';else document.querySelector('[data-testid="login-status"]').textContent='Sign in failed';});</script></body></html>
