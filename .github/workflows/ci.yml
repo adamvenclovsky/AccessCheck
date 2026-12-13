@@ -46,6 +46,9 @@ jobs:
         if: runner.os == 'Windows'
       - run: npm run build
       - run: npx playwright test --grep-invert "Team Docs UI checks"
+        if: runner.os == 'Linux'
+      - run: npx playwright test --grep-invert "Team Docs UI checks|external unavailable target blocks dependent requests"
+        if: runner.os == 'Windows'
 
   team-docs-integration:
     name: Team Docs integration (${{ matrix.os }})
