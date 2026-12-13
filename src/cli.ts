@@ -3,14 +3,12 @@ import type { LiveSessions } from "./live-sessions.js";
 import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { plan, project } from "./core.js";
 import { caseOutcome, evaluate, observation, summarizeCases, summarizeChecks, type Observation } from "./evaluation.js";
-import { externalAdapter } from "./external-adapter.js";
-import { demoAdapter } from "./demo-adapter.js";
 import { basename, dirname, resolve } from "node:path";
 import { renderHTML } from "./html.js";
-import { executePlan, type ExecutionPlan } from "./runner.js";
-import { uiProject, observationPlan } from "./ui-project.js";
+import { executePlan } from "./runner.js";
+import { parseProject, planExecution } from "./project-modes.js";
+import { evaluateApiCase } from "./api/evaluate.js";
 import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
 import { doctor, readinessOutput } from "./doctor.js";
@@ -162,19 +160,10 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     projectOverview(path,intent,mappings,console.error,
       createReports || onboardingSignal ? "JSON and HTML in the project's results folder." :
         [arg,html].filter(Boolean).map(file => basename(file!)).join(" and "));
-  const config = intent && mappings ? intentProject(intent,mappings) :
-    parsed?.schemaVersion === 3 ? uiProject.parse(parsed) : project.parse(parsed);
-  let execution: ExecutionPlan;
-  let adapterVersion: string;
-  if (config.schemaVersion === 3) {
-    if (command === "replay") throw Error("Version 3 supports validate, plan and run");
-    execution = {mode:"observe",project:config,path,cases:observationPlan(config)};
-    adapterVersion = "browser-observation/1";
-  } else {
-    const adapter = config.environment.target === "external-demo" ? externalAdapter(config.environment,path) : demoAdapter;
-    execution = {mode:"execute",adapter,cases:plan(config,adapter.operations)};
-    adapterVersion = adapter.version;
-  }
+  const config = intent && mappings ? intentProject(intent,mappings) : parseProject(parsed);
+  const {execution,adapterVersion} = planExecution(config,path);
+  if (command === "replay" && execution.mode !== "execute")
+    throw Error("Version "+config.schemaVersion+" supports validate, plan and run");
   const planned = execution.cases;
   const output = command === "run" ? arg! : extra!;
   if (html && resolve(output).toLowerCase() === resolve(html).toLowerCase())
@@ -275,7 +264,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
   process.once("SIGTERM", stop);
   try {
     if (command === "run") {
-      if (execution.mode === "execute") console.error("Running checks...");
+      if (execution.mode !== "observe") console.error("Running checks...");
       await executePlan(
         execution,
         runId,
@@ -315,6 +304,12 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
       const checks = obs?.uiChecks ?? observationResults(selected);
       return {...selected, observation:obs, checks,...summarizeChecks(checks)};
     }
+    if (execution.mode === "api") {
+      const selected = execution.cases.find(c => c.caseId === caseId)!;
+      return {caseId, mode:"api", rule, expectedSubject, observation:obs, missing, presentation:selected.presentation,
+        api:{account:selected.account, method:selected.request.method, path:selected.request.template, object:selected.object},
+        ...evaluateApiCase(selected, obs?.apiEvidence)};
+    }
     return {
       caseId,
       mode:"execute",
@@ -352,6 +347,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
   console.log(`Outcome ${caseOutcome(report)}. Coverage ${complete ? "complete" : "incomplete"}.`);
   console.log("PASS means behavior matched. FAIL means it differed. INCOMPLETE means verification could not finish.");
   if (execution.mode === "observe") console.log("UI observations do not test API enforcement or resulting data changes.");
+  if (execution.mode === "api") console.log("API checks verify server responses only. They do not test the UI or resulting data changes.");
   let writeFailed = false;
   console.error("Saving reports...");
   try {
