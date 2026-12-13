@@ -19,6 +19,12 @@ export interface Report {
   cases: Case[];
   runId: string;
   mode: string;
+  schemaVersion?: number;
+  projectSchemaVersion?: number;
+  environment?: { id: string; target: string };
+  rulesHash?: string;
+  adapterVersion?: string;
+  startedAt?: string;
   complete: boolean;
   failed: boolean;
   error?: string;
@@ -39,7 +45,7 @@ export interface NormalizedCase {
   caseId: string;
   /** The account (profile) that is being tested. */
   account: string;
-  /** Short title: target and control, or the operation name. */
+  /** Short human title: target and control, or the operation name. */
   title: string;
   /** Prepared object or context the scenario ran against (UI observation only). */
   fixture?: string;

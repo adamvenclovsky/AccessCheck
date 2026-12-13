@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { normalizeCase, type Case, type Report, type Status } from "./report-model.js";
 
 export type Change =
@@ -79,4 +80,78 @@ export function compareReports(before: Report, after: Report): Comparison {
   const summary = Object.fromEntries(changeOrder.map(c => [c, 0])) as Record<Change, number>;
   for (const e of entries) summary[e.change]++;
   return { entries, summary };
+}
+
+const checkSchema = z.looseObject({
+  layer: z.string(),
+  outcome: z.enum(["PASS", "FAIL", "INCONCLUSIVE", "NOT_RUN", "NOT_APPLICABLE"]),
+  reason: z.string(),
+});
+const caseSchema = z.looseObject({
+  rule: z.looseObject({
+    subject: z.string(), operation: z.string(), required: z.array(z.string()), expect: z.record(z.string(), z.unknown()),
+  }),
+  checks: z.array(checkSchema),
+  complete: z.boolean(),
+  failed: z.boolean(),
+  missing: z.array(z.string()).default([]),
+});
+const reportSchema = z.looseObject({
+  schemaVersion: z.number().int(),
+  runId: z.string(),
+  mode: z.string(),
+  complete: z.boolean(),
+  failed: z.boolean(),
+  environment: z.looseObject({ id: z.string(), target: z.string() }).optional(),
+  cases: z.array(caseSchema),
+});
+
+/** Parses and validates a saved JSON report. Throws an Error that names the file and the first problems. */
+export function parseReport(text: string, label: string): Report {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { throw Error(`${label} is not valid JSON.`); }
+  const result = reportSchema.safeParse(data);
+  if (!result.success) {
+    const problems = result.error.issues.slice(0, 3).map(i => (i.path.join(".") || "report") + ": " + i.message).join("; ");
+    throw Error(`${label} is not an AccessCheck report (${problems}).`);
+  }
+  return result.data as unknown as Report;
+}
+
+export interface Compatibility {
+  /** The reports cannot be compared at all. */
+  errors: string[];
+  /** The reports can be compared, but the result needs care. */
+  warnings: string[];
+}
+
+export const supportedSchemaVersion = 1;
+
+export function compatibility(before: Report, after: Report): Compatibility {
+  const errors: string[] = [], warnings: string[] = [];
+  for (const [name, report] of [["earlier", before], ["later", after]] as const)
+    if (report.schemaVersion !== supportedSchemaVersion)
+      errors.push(`The ${name} report uses schema version ${report.schemaVersion}, but only version ${supportedSchemaVersion} is supported.`);
+  if (errors.length) return { errors, warnings };
+  const differs = (what: string, a: unknown, b: unknown) => {
+    if ((a ?? "unknown") !== (b ?? "unknown")) warnings.push(`${what} differs: ${a ?? "unknown"} and ${b ?? "unknown"}.`);
+  };
+  differs("Environment", before.environment?.id, after.environment?.id);
+  differs("Target", before.environment?.target, after.environment?.target);
+  differs("Project schema version", before.projectSchemaVersion, after.projectSchemaVersion);
+  differs("Adapter version", before.adapterVersion, after.adapterVersion);
+  differs("Run mode", before.mode, after.mode);
+  if (before.rulesHash !== after.rulesHash)
+    warnings.push("The configuration file differs. Scenarios whose definition changed are reported as test changes.");
+  if (before.mode === "replay" || after.mode === "replay")
+    warnings.push("At least one report is a replay of saved evidence, not a live run.");
+  for (const [name, report] of [["earlier", before], ["later", after]] as const) {
+    if (report.error) warnings.push(`The ${name} run ended with an error, so its coverage may be incomplete.`);
+    const ids = report.cases.map(c => normalizeCase(c).caseId);
+    if (new Set(ids).size !== ids.length) warnings.push(`The ${name} report repeats a scenario id. Only the last occurrence is compared.`);
+  }
+  const known = new Set(before.cases.map(c => normalizeCase(c).caseId));
+  if (before.cases.length && after.cases.length && !after.cases.some(c => known.has(normalizeCase(c).caseId)))
+    warnings.push("The reports have no scenario in common.");
+  return { errors, warnings };
 }

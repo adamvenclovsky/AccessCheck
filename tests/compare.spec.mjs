@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { compareReports, testFingerprint } from "../dist/compare.js";
+import { compareReports, compatibility, parseReport, testFingerprint } from "../dist/compare.js";
+import { readFileSync } from "node:fs";
 
 const checks = { PASS: ["PASS"], FAIL: ["FAIL"], INCOMPLETE: ["NOT_RUN"] };
 const mk = (caseId, status, { subject = "alice", expect: exp = { ui: "enabled" }, id = caseId, extra = {} } = {}) => ({
@@ -65,4 +66,49 @@ test("summary counts every change and entries put problems first", () => {
     report(mk("a", "FAIL"), mk("b", "PASS"), mk("c", "PASS"), mk("e", "PASS")));
   expect(c.summary).toMatchObject({ "new-mismatch": 1, fixed: 1, unchanged: 1, removed: 1, added: 1, "persisting-mismatch": 0 });
   expect(c.entries.map(e => e.change)).toEqual(["new-mismatch", "removed", "added", "fixed", "unchanged"]);
+});
+
+const header = (extra = {}) => ({
+  schemaVersion: 1, projectSchemaVersion: 1, runId: "r", mode: "run", environment: { id: "local", target: "demo" },
+  rulesHash: "h1", adapterVersion: "0.3.0", complete: true, failed: false, cases: [mk("c", "PASS")], ...extra,
+});
+
+test("parseReport accepts a valid report and rejects anything else with a readable message", () => {
+  const notAReport = readFileSync("examples/project.json", "utf8"); // a configuration file
+  expect(() => parseReport(notAReport, "OLD")).toThrow(/OLD is not an AccessCheck report/);
+  expect(() => parseReport("{nope", "OLD")).toThrow("OLD is not valid JSON.");
+  expect(() => parseReport("[]", "NEW")).toThrow(/NEW is not an AccessCheck report/);
+  expect(() => parseReport(JSON.stringify(header({ cases: [{ rule: {} }] })), "NEW")).toThrow(/cases\.0/);
+  expect(parseReport(JSON.stringify(header()), "OLD").cases).toHaveLength(1);
+});
+
+test("identical environments produce no warnings", () => {
+  expect(compatibility(header(), header())).toEqual({ errors: [], warnings: [] });
+});
+
+test("an unsupported or different schema version cannot be compared", () => {
+  expect(compatibility(header({ schemaVersion: 2 }), header()).errors[0]).toContain("schema version 2");
+  expect(compatibility(header({ schemaVersion: 2 }), header({ schemaVersion: 2 })).errors).toHaveLength(2);
+});
+
+test("different environment, adapter or configuration only warns", () => {
+  const w = compatibility(header(), header({
+    environment: { id: "staging", target: "external-demo" }, adapterVersion: "0.4.0", rulesHash: "h2", projectSchemaVersion: 3,
+  })).warnings.join("\n");
+  for (const text of ["Environment differs: local and staging", "Target differs", "Adapter version differs", "Project schema version differs", "configuration file differs"])
+    expect(w).toContain(text);
+});
+
+test("a replay, a run with an error, repeated ids and no common scenario are called out", () => {
+  const w = compatibility(header({ mode: "replay", error: "boom", cases: [mk("x", "PASS"), mk("x", "FAIL")] }),
+    header({ cases: [mk("y", "PASS")] })).warnings.join("\n");
+  expect(w).toContain("replay of saved evidence");
+  expect(w).toContain("The earlier run ended with an error");
+  expect(w).toContain("repeats a scenario id");
+  expect(w).toContain("no scenario in common");
+});
+
+test("older reports without an environment are compared without crashing", () => {
+  const old = header(); delete old.environment; delete old.adapterVersion;
+  expect(compatibility(old, header()).warnings.join("\n")).toContain("Environment differs: unknown and local");
 });
