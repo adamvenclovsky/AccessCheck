@@ -68,9 +68,17 @@ export function templateParams(template: string) {
   return [...template.matchAll(/\{([^{}]*)\}/gu)].map(match => match[1]!);
 }
 
-/** Substitutes encoded parameter values, so a value can never change the path structure. */
+/**
+ * Substitutes encoded parameter values, so a value cannot add segments or a query. Values that form
+ * a . or .. segment are rejected by `apiProject`, because URL parsing would remove them.
+ */
 export function fillPath(template: string, params: Readonly<Record<string, string>>) {
   return template.replace(/\{([^{}]*)\}/gu, (_, name: string) => encodeURIComponent(params[name]!));
+}
+
+/** True when URL parsing would collapse a segment such as ".", "..", or "%2e%2E". */
+export function hasDotSegment(path: string) {
+  return path.split(/[?]/u)[0]!.split("/").some(segment => /^(?:\.|%2e){1,2}$/iu.test(segment));
 }
 
 export const apiProject = apiShape.superRefine((project, ctx) => {
@@ -103,6 +111,8 @@ export const apiProject = apiShape.superRefine((project, ctx) => {
       if (!Object.hasOwn(s.params, name)) issue([...path, "params"], "Missing path parameter: " + name);
     for (const name of Object.keys(s.params))
       if (!expected.includes(name)) issue([...path, "params", name], "Unused path parameter");
+    if (expected.every(name => Object.hasOwn(s.params, name)) && hasDotSegment(fillPath(request.path, s.params)))
+      issue([...path, "params"], "The path cannot contain . or .. segments");
   });
 
   const selected = new Set<string>();

@@ -47,7 +47,9 @@ export async function startApiTarget({ port = 0, fault = "none", layout = "docum
     if (fault === "server-error") return send(500, { error: "Internal error" });
     if (path === shape.list) return send(200, shape.collection(documents.filter(d => canRead(user, d)).map(shape.document)));
     const match = shape.item.exec(path);
-    const doc = match && documents.find(d => d.id === decodeURIComponent(match[1]));
+    let id;
+    try { id = match && decodeURIComponent(match[1]); } catch { return send(400, { error: "Malformed path" }); }
+    const doc = id && documents.find(d => d.id === id);
     if (!doc) return send(404, { error: "Not found" });
     if (!canRead(user, doc)) return send(403, { error: "Forbidden" });
     return send(200, shape.document(doc));

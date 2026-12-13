@@ -32,7 +32,6 @@ export function inspectIdentity(http: HttpResult, pointer: string, expected: str
   const { status } = http;
   const problem = statusProblem(status);
   if (problem) return problem;
-  if (status === 403) return { result: "unavailable", problem: "credential_rejected", status };
   if (status < 200 || status >= 300) return { result: "unavailable", problem: "unexpected_status", status };
   if (http.body?.kind !== "json") return { result: "unavailable", problem: "unexpected_body", status };
   const resolved = resolvePointer(http.body.value, pointer);

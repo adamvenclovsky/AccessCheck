@@ -21,7 +21,7 @@ See [examples/api-documents.json](../examples/api-documents.json) for a complete
 | `identity.path`, `identity.pointer` | The identity endpoint and the [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) to the field that identifies the account, such as `/user/email`. |
 | `accounts.<name>.tokenEnv` | Name of the variable that holds the account's bearer token. |
 | `accounts.<name>.expectedIdentity` | The value the identity field must contain for this token. |
-| `requests.<name>` | `{"method": "GET", "path": "/api/documents/{id}"}`. `{id}` is a parameter. Values are URL-encoded, so a value cannot change the path. |
+| `requests.<name>` | `{"method": "GET", "path": "/api/documents/{id}"}`. `{id}` is a parameter. Values are URL-encoded, so a value cannot add path segments or a query. A path that would contain a `.` or `..` segment is rejected, because it would reach a different endpoint. |
 | `scenarios[]` | One account, one request with parameter values and one expectation. `object` is `own` or `foreign` and is shown in reports. |
 | `suite` | The scenario IDs to run, in order. |
 

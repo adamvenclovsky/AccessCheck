@@ -2,7 +2,9 @@ import { test, expect } from "@playwright/test";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { resolvePointer } from "../dist/api/json-pointer.js";
+import { isPointer, resolvePointer } from "../dist/api/json-pointer.js";
+import { getJson } from "../dist/api/client.js";
+import { createServer } from "node:http";
 import { inspectIdentity, inspectJson, inspectResponse } from "../dist/api/inspect.js";
 import { evaluateApiCase } from "../dist/api/evaluate.js";
 import { apiProject, apiShape } from "../dist/api/schema.js";
@@ -210,6 +212,24 @@ test.describe("API configuration validation", () => {
     ]));
   });
 
+  test("parameter values cannot form dot segments that reach another endpoint", () => {
+    for (const value of ["..", "."]) {
+      const config = example();
+      config.scenarios[0].params.id = value;
+      expect(issues(config), value).toContain("scenarios.0.params: The path cannot contain . or .. segments");
+    }
+    // Percent signs in values are encoded, so "%2e%2e" stays a literal name and is safe.
+    for (const value of ["doc..v2", "%2e%2e", ".%2e"]) {
+      const config = example();
+      config.scenarios[0].params.id = value;
+      expect(issues(config), value).toEqual([]);
+    }
+    // An encoded dot segment written in the template itself is still collapsed by URL parsing.
+    const config = example();
+    config.requests["document.read"].path = "/api/documents/{id}/%2E%2e";
+    expect(issues(config)).toContain("scenarios.0.params: The path cannot contain . or .. segments");
+  });
+
   test("write methods and statuses that are not permission decisions are rejected", () => {
     const config = example();
     config.requests["document.read"].method = "DELETE";
@@ -224,6 +244,24 @@ test.describe("API configuration validation", () => {
   });
 });
 
+test.describe("API HTTP client", () => {
+  test("a body that outlasts the timeout is a timeout, not an unreadable body", async () => {
+    const server = createServer((_, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write("{");
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const baseURL = "http://127.0.0.1:" + server.address().port;
+      const result = await getJson({ baseURL, timeoutMs: 200 }, "/slow", "token", new AbortController().signal);
+      expect(result).toEqual({ kind: "failed", reason: "timeout" });
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+});
+
 test.describe("API response classification", () => {
   test("JSON pointers follow RFC 6901", () => {
     const doc = { "a/b": { "m~n": [10, { id: "x" }] } };
@@ -232,6 +270,12 @@ test.describe("API response classification", () => {
     expect(resolvePointer(doc, "/a~1b/m~0n/01")).toEqual({ found: false });
     expect(resolvePointer({ toString: 1 }, "/constructor")).toEqual({ found: false });
     expect(resolvePointer(doc, "")).toEqual({ found: true, value: doc });
+    // Validation stays linear on hostile input instead of backtracking exponentially.
+    const started = Date.now();
+    expect(isPointer("/".repeat(5000) + "~")).toBe(false);
+    expect(Date.now() - started).toBeLessThan(100);
+    expect(["", "/", "/a~0b", "//"].every(isPointer)).toBe(true);
+    expect(["a", "/~2", "/~"].some(isPointer)).toBe(false);
   });
 
   test("only success and configured denials are authorization decisions", () => {
@@ -255,7 +299,9 @@ test.describe("API response classification", () => {
   test("identity responses are verified by value", () => {
     expect(inspectIdentity(response(200, { me: { id: 7 } }), "/me/id", "7")).toEqual({ result: "verified", observed: "7" });
     expect(inspectIdentity(response(200, { me: {} }), "/me/id", "7")).toMatchObject({ problem: "identity_field_missing" });
-    expect(inspectIdentity(response(403), "/me/id", "7")).toMatchObject({ problem: "credential_rejected" });
+    expect(inspectIdentity(response(401), "/me/id", "7")).toMatchObject({ problem: "credential_rejected" });
+    // A valid token without access to the identity endpoint is not an invalid sign-in.
+    expect(inspectIdentity(response(403), "/me/id", "7")).toMatchObject({ problem: "unexpected_status", status: 403 });
   });
 
   test("JSON expectations never copy a forbidden value and bound long values", () => {

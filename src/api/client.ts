@@ -67,8 +67,9 @@ export async function getJson(options: HttpClientOptions, path: string, token: s
     }
     const body = await readJson(response).catch(() => {
       signal.throwIfAborted();
-      return { kind: "unreadable" as const };
+      return timeout.aborted ? undefined : { kind: "unreadable" as const };
     });
+    if (!body) return { kind: "failed", reason: "timeout" };
     return { kind: "response", status: response.status, body };
   } catch {
     signal.throwIfAborted();

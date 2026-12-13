@@ -3,7 +3,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Resolved = { found: true; value: Json } | { found: false };
 
 export function isPointer(value: string) {
-  return value === "" || /^(\/([^~]|~[01])*)+$/u.test(value);
+  return /^(\/([^~/]|~[01])*)*$/u.test(value);
 }
 
 function tokens(pointer: string) {
