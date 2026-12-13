@@ -37,6 +37,27 @@ ${card("INCOMPLETE", "Incomplete", "Not verified. This is neither a pass nor a m
 ${uiOnlyPassed ? `<p class="warn"><strong>${uiOnlyPassed} of the passed scenarios verify only the UI.</strong> A UI-only pass does not confirm that the server enforces the permission.</p>` : ""}`;
 }
 
+function matrixCell(n: NormalizedCase, index: number) {
+  const done = n.evidenced.map(k => kindLabel[k]).join(" + ");
+  const notRun = n.required.filter(k => !n.evidenced.includes(k)).map(k => kindLabel[k]).join(" + ");
+  const what = n.uiOnly ? "UI only" : [done || "no evidence", notRun && "not run: " + notRun].filter(Boolean).join("; ");
+  return `<a class="cell ${n.status.toLowerCase()}" href="#case-${index}"><strong>${n.status}</strong><br><small>${what}</small></a>`;
+}
+
+function matrix(cases: Case[]) {
+  if (!cases.length) return "";
+  const items = cases.map((c, index) => ({ n: normalizeCase(c), index }));
+  const accounts = [...new Set(items.map(i => i.n.account))];
+  const columns = [...new Map(items.map(i => [i.n.scenarioKey, i.n])).values()];
+  const head = columns.map(n => `<th scope="col">${display(n.title)}${n.fixture ? `<br><small>Fixture ${display(n.fixture)}</small>` : ""}</th>`).join("");
+  const rows = accounts.map(account => `<tr><th scope="row">${display(account)}</th>${columns.map(column => {
+    const found = items.filter(i => i.n.account === account && i.n.scenarioKey === column.scenarioKey);
+    return `<td>${found.length ? found.map(({ n, index }) => matrixCell(n, index)).join("") : '<span class="none">not planned</span>'}</td>`;
+  }).join("")}</tr>`).join("");
+  return `<section><h2>Account &times; scenario matrix</h2>
+<table class="matrix"><thead><tr><th scope="col">Account</th>${head}</tr></thead><tbody>${rows}</tbody></table></section>`;
+}
+
 function caseSection(c: Case, index: number) {
   const obs = c.observation;
   const normalized = normalizeCase(c);
@@ -89,7 +110,10 @@ thead{background:#e8eff3}code{overflow-wrap:anywhere}
 .card ul{margin:0;padding-left:1.25rem}.count{font-weight:400}
 .badges{margin:.25rem 0}.badge{display:inline-block;border:1px solid #52616b;border-radius:1rem;padding:0 .6rem;margin:0 .4rem .25rem 0;font-size:.85rem}
 .badge.pending{border-style:dashed;color:#52616b}.badge.warn,p.warn{background:#fff4d6;border-color:#9a6700}
-p.warn{border-left:.5rem solid #9a6700;padding:.5rem 1rem}</style></head>
+p.warn{border-left:.5rem solid #9a6700;padding:.5rem 1rem}
+.matrix td,.matrix th{border:1px solid #bac8d0}.matrix .none{color:#52616b}
+.cell{display:block;border-left:.4rem solid;padding:.1rem .5rem;margin:.2rem 0;color:inherit;text-decoration:none}
+.cell.pass{border-color:#1a7f37}.cell.fail{border-color:#b42318;background:#fdecea}.cell.incomplete{border-color:#9a6700;background:#fff4d6}</style></head>
 <body><main><h1>AccessCheck permission report</h1><p>Outcome <strong>${outcome}</strong>
  · Coverage <strong>${report.complete ? "complete" : "incomplete"}</strong></p>
 <p>${counts.planned} planned cases across ${counts.accounts} accounts${report.durationMs === undefined ? "" : ` in ${(report.durationMs/1000).toFixed(1)} seconds`}.
@@ -98,5 +122,6 @@ ${report.cases.some(c => c.mode === "observe") ? "<p>UI observations do not test
 <p>Run <code>${escape(report.runId)}</code> · Mode ${escape(report.mode)}</p>
 ${report.error ? "<p>" + escape(report.error) + "</p>" : ""}
 ${overview(report.cases)}
+${matrix(report.cases)}
 ${report.cases.map((c, i) => caseSection(c, i)).join("")}</main></body></html>\n`;
 }

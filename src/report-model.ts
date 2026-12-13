@@ -41,6 +41,10 @@ export interface NormalizedCase {
   account: string;
   /** Short title: target and control, or the operation name. */
   title: string;
+  /** Prepared object or context the scenario ran against (UI observation only). */
+  fixture?: string;
+  /** Same key for the same control on the same object and context, whatever the account. */
+  scenarioKey: string;
   status: Status;
   complete: boolean;
   /** Check kinds the scenario was configured to verify. */
@@ -96,6 +100,8 @@ export function normalizeCase(c: Case): NormalizedCase {
     caseId: c.caseId ?? c.rule.subject + "/" + c.rule.operation,
     account: c.rule.subject,
     title,
+    fixture: c.fixture,
+    scenarioKey: title + "|" + (c.fixture ?? ""),
     status: caseOutcome(c),
     complete: c.complete,
     required,

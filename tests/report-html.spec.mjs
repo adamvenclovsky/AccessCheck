@@ -83,3 +83,28 @@ test("the report needs no script, network or external resource", () => {
   expect(html).toContain("default-src 'none'");
   expect(html).not.toMatch(/<script|src=|<link|https?:\/\//i);
 });
+
+test("matrix has one row per account and keeps different objects in different columns", () => {
+  const doc = (id, subject, outcome, target) => observeCase(id, subject, outcome, {
+    fixture: target, presentation: { description: "d", target, control: "Archive" },
+  });
+  const html = renderHTML(report([
+    doc("a-a", "alice", "PASS", "Document A"), doc("b-a", "bob", "FAIL", "Document A"), doc("b-b", "bob", "PASS", "Document B"),
+  ]));
+  const matrix = html.slice(html.indexOf('<table class="matrix">'), html.indexOf("</table>", html.indexOf('<table class="matrix">')));
+  expect(matrix.match(/<th scope="row">/g)).toHaveLength(2);
+  expect(matrix.match(/<th scope="col">/g)).toHaveLength(3);
+  expect(matrix).toContain("Document A \u00b7 Archive");
+  expect(matrix).toContain("Document B \u00b7 Archive");
+  expect(matrix).toContain("not planned");
+  expect(matrix).toContain('href="#case-1"');
+  expect(matrix).toContain("UI only");
+});
+
+test("matrix shows which kinds were checked and which were not run", () => {
+  const c = executeCase("alice/documents.read", "alice", false);
+  c.checks = [row("identity", "PASS"), row("ui", "PASS"), row("api", "NOT_RUN")];
+  c.complete = false;
+  const html = renderHTML(report([c]));
+  expect(html).toContain("UI; not run: API");
+});
