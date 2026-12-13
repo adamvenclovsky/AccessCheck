@@ -1,71 +1,71 @@
-# Team Docs: onboarding a spuštění kontrol
+# Team Docs: onboarding and running checks
 
-Postup začíná čistým checkoutem. Příkazy spouštějte z kořene repozitáře. Aplikace i účty používají pouze fiktivní data.
+This procedure starts from a clean checkout. Run commands from the repository root. The application and accounts use fictional data only.
 
-## 1. Připravte prostředí
+## 1. Prepare the environment
 
-Nainstalujte Node.js `22.21.x` a Git. Pak naklonujte repozitář a přejděte do něj:
+Install Node.js `22.21.x` and Git. Then clone the repository and change into it:
 
 ```sh
 git clone <URL-repozitare>
 cd AccessCheck
 ```
 
-Následující příkazy jsou pro Bash na Linuxu/macOS:
+The following commands are for Bash on Linux/macOS:
 
 ```sh
 npm ci
 npx playwright install chromium
 ```
 
-V PowerShellu na Windows použijte:
+In Windows PowerShell, use:
 
 ```powershell
 npm.cmd ci
 npx.cmd playwright install chromium
 ```
 
-## 2. Sestavte AccessCheck a spusťte kontroly přípravy
+## 2. Build AccessCheck and run setup checks
 
-Sestavte TypeScript CLI a ověřte typy:
+Build the TypeScript CLI and check the types:
 
 ```sh
 npm run build
 npm run typecheck
 ```
 
-Ve Windows PowerShellu použijte `npm.cmd run build` a `npm.cmd run typecheck`.
+In Windows PowerShell, use `npm.cmd run build` and `npm.cmd run typecheck`.
 
-Ověřte konfiguraci Team Docs a zobrazte plán kontrol:
+Validate the Team Docs configuration and display the check plan:
 
 ```sh
 node dist/cli.js validate examples/team-docs-ui.json
 node dist/cli.js plan examples/team-docs-ui.json
 ```
 
-Tyto dva příkazy nevyžadují spuštěnou aplikaci ani přihlašovací údaje.
+These two commands do not require the application to be running or any credentials.
 
-## 3. Spusťte Team Docs ručně
+## 3. Start Team Docs manually
 
-V samostatném terminálu spusťte server:
+Start the server in a separate terminal:
 
 ```sh
 node test-apps/team-docs/server.mjs
 ```
 
-Otevřete <http://127.0.0.1:4176>. Přihlašovací účty jsou:
+Open <http://127.0.0.1:4176>. The sign-in accounts are:
 
-| Uživatelské jméno | Heslo | Role | Workspace |
+| Username | Password | Role | Workspace |
 |---|---|---|---|
 | `alice` | `alice-pass` | admin | Marketing |
 | `bob` | `bob-pass` | member | Marketing |
 | `charlie` | `charlie-pass` | admin | Engineering |
 
-Server běží pouze na loopback rozhraní. Zastavíte ho pomocí `Ctrl+C`.
+The server binds to loopback only. Stop it with `Ctrl+C`.
 
-## 4. Spusťte AccessCheck nad Team Docs
+## 4. Run AccessCheck against Team Docs
 
-V dalším terminálu nastavte fiktivní přihlašovací údaje pro konfiguraci. V Bash:
+In another terminal, set the fictional credentials for the configuration. In Bash:
 
 ```sh
 export TEAM_DOCS_ALICE_USER=alice TEAM_DOCS_ALICE_PASSWORD=alice-pass
@@ -73,7 +73,7 @@ export TEAM_DOCS_BOB_USER=bob TEAM_DOCS_BOB_PASSWORD=bob-pass
 export TEAM_DOCS_CHARLIE_USER=charlie TEAM_DOCS_CHARLIE_PASSWORD=charlie-pass
 ```
 
-V PowerShellu:
+In PowerShell:
 
 ```powershell
 $env:TEAM_DOCS_ALICE_USER = 'alice'
@@ -84,30 +84,29 @@ $env:TEAM_DOCS_CHARLIE_USER = 'charlie'
 $env:TEAM_DOCS_CHARLIE_PASSWORD = 'charlie-pass'
 ```
 
-Spusťte kontrolní běh. Zvolte nové názvy výstupů, aby se nepřepsaly předchozí reporty:
+Run the checks. Choose new output names so previous reports are not overwritten:
 
 ```sh
 node dist/cli.js run examples/team-docs-ui.json results/team-docs.json --html results/team-docs.html
 ```
 
-Soubory `results/team-docs.json` a `results/team-docs.html` AccessCheck vytvoří při běhu. Výsledky jsou lokální reporty nad fiktivním demo prostředím. UI kontroly samy o sobě nepotvrzují autorizaci API.
+AccessCheck creates `results/team-docs.json` and `results/team-docs.html` during the run. These are local reports for a fictional demo environment. UI checks alone do not confirm API authorization.
 
-## 5. Spusťte automatické testy
+## 5. Run the automated tests
 
-Pro všechny automatické testy nainstalujte Chromium (na Linuxu případně také systémové závislosti) a spusťte:
+For all automated tests, install Chromium (and, on Linux, system dependencies if needed), then run:
 
 ```sh
 npx playwright install chromium
 npm test
 ```
 
-Ve Windows PowerShellu použijte `npx.cmd playwright install chromium` a `npm.cmd test`. Testovací sada sestaví projekt a spustí Playwright testy včetně integračního testu Team Docs. Samotný integrační test lze spustit příkazem:
+In Windows PowerShell, use `npx.cmd playwright install chromium` and `npm.cmd test`. The test suite builds the project and runs the Playwright tests, including the Team Docs integration test. Run the integration test by itself with:
 
 ```sh
 npx playwright test tests/team-docs.integration.test.mjs
 ```
 
-Test automaticky spouští a zastavuje samostatné instance Team Docs, používá volné porty a před každým scénářem obnovuje fiktivní data. Pro známou regresi spouští režim `ui_control`; ověřuje také neúplný běh při nesplněné předběžné podmínce.
+The test automatically starts and stops separate Team Docs instances, uses available ports, and resets the fictional data before each scenario. It starts `ui_control` mode for the known regression; it also checks the incomplete run when a precondition is not met.
 
-## Poznámky z praktického ověření onboardingu
-
+## Notes from practical onboarding verification
