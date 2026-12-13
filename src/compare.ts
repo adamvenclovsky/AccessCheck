@@ -155,3 +155,37 @@ export function compatibility(before: Report, after: Report): Compatibility {
     warnings.push("The reports have no scenario in common.");
   return { errors, warnings };
 }
+
+export interface RunInfo {
+  runId: string;
+  mode: string;
+  startedAt?: string;
+  environment?: { id: string; target: string };
+  rulesHash?: string;
+  adapterVersion?: string;
+}
+
+/** The saved JSON result of `compare`. It holds scenario ids, titles and statuses only. */
+export interface ComparisonReport extends Comparison {
+  schemaVersion: 1;
+  kind: "comparison";
+  before: RunInfo;
+  after: RunInfo;
+  warnings: string[];
+}
+
+const runInfo = (r: Report): RunInfo => ({
+  runId: r.runId, mode: r.mode, startedAt: r.startedAt, environment: r.environment,
+  rulesHash: r.rulesHash, adapterVersion: r.adapterVersion,
+});
+
+/** Changes after which the run is worse than the earlier one. */
+export const regressions: readonly Change[] = ["new-mismatch", "newly-blocked"];
+export const regressionCount = (c: Comparison) => regressions.reduce((sum, change) => sum + c.summary[change], 0);
+
+export function buildComparison(before: Report, after: Report): ComparisonReport {
+  const compat = compatibility(before, after);
+  if (compat.errors.length) throw Error(compat.errors.join(" "));
+  return { schemaVersion: 1, kind: "comparison", before: runInfo(before), after: runInfo(after),
+    warnings: compat.warnings, ...compareReports(before, after) };
+}
