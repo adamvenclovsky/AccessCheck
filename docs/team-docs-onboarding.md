@@ -110,3 +110,7 @@ npx playwright test tests/team-docs.integration.test.mjs
 The test automatically starts and stops separate Team Docs instances, uses available ports, and resets the fictional data before each scenario. It starts `ui_control` mode for the known regression; it also checks the incomplete run when a precondition is not met.
 
 ## Notes from practical onboarding verification
+
+- Running `npm ci` on Node.js `v24.1.0` prints an `EBADENGINE` warning because `package.json` specifies `>=22.21.0 <23`. The build, typecheck, and all 153 Playwright tests still complete successfully.
+- Before manually running `node dist/cli.js run examples/team-docs-ui.json ...`, start a `team-docs` server instance at the configured URL and port, and export the required `TEAM_DOCS_*_USER` and `TEAM_DOCS_*_PASSWORD` environment variables. The automated `tests/team-docs.integration.test.mjs` starts its own ephemeral server and sets credentials automatically.
+- On a clean machine without pre-cached browser binaries, run `npx playwright install chromium` before `npm test` or `node dist/cli.js run`.
