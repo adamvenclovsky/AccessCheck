@@ -1,5 +1,5 @@
 import { caseOutcome, summarizeCases } from "./evaluation.js";
-import { kinds, normalizeCase, type Case, type NormalizedCase, type Report, type Status } from "./report-model.js";
+import { kinds, normalizeCase, type Case, type CheckRow, type NormalizedCase, type Report, type Status } from "./report-model.js";
 
 const kindLabel = { ui: "UI", api: "API", state: "State" } as const;
 
@@ -58,11 +58,12 @@ function matrix(cases: Case[]) {
 <table class="matrix"><thead><tr><th scope="col">Account</th>${head}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 
-function caseSection(c: Case, index: number) {
+function expectedObserved(c: Case, check: CheckRow): [unknown, unknown] {
   const obs = c.observation;
-  const normalized = normalizeCase(c);
-  const {subject, operation, expect} = c.rule;
+  const {subject, expect} = c.rule;
   const structured = typeof expect.state === "object";
+  const detail = c.mode === "observe" && "expected" in check ? check as import("./ui-observation.js").UIResult : undefined;
+  if (detail) return [detail.expected, detail.observed];
   const evidence: Record<string, [unknown, unknown]> = {
     identity: [c.expectedSubject ?? subject, {browser:obs?.browserSubject ?? null, api:obs?.apiSubject ?? null}],
     ui: [expect.ui, obs?.ui], api: [expect.api, obs?.api],
@@ -70,9 +71,47 @@ function caseSection(c: Case, index: number) {
     apiState: [expect.state, structured ? obs?.apiState : obs?.apiTitle],
     state: [expect.state, undefined],
   };
+  return evidence[check.layer] ?? [undefined, undefined];
+}
+
+function problemCard(c: Case, index: number) {
+  const n = normalizeCase(c);
+  const obs = c.observation;
+  const types = [n.mismatches.length && "Permission mismatch", n.setupIssues.length && "Setup problem"].filter(Boolean) as string[];
+  if (!types.length) types.push("Incomplete evidence");
+  const row = (type: string, check: CheckRow) => {
+    const [expected, observed] = expectedObserved(c, check);
+    const detail = "diagnostic" in check ? (check as import("./ui-observation.js").UIResult).diagnostic?.detail : undefined;
+    return `<tr><th scope="row">${type}</th><td>${escape(check.layer)}</td><td>${display(expected)}</td><td>${display(observed)}</td>
+<td>${escape(check.reason)}${check.category ? " (" + escape(check.category) + ")" : ""}${detail ? "<br>" + display(detail) : ""}</td></tr>`;
+  };
+  const rows = [...n.mismatches.map(check => row("Mismatch", check)), ...n.setupIssues.map(check => row("Setup problem", check))].join("");
+  const extra = [...(obs?.diagnostics ?? []), ...(obs?.cleanup === "failed" ? ["Cleanup failed"] : []),
+    ...(c.missing.length ? ["Missing capabilities: " + c.missing.join(", ")] : [])];
+  return `<article class="problem ${n.status.toLowerCase()}">
+<h3><a href="#case-${index}">${display(n.account)} &middot; ${display(n.title)}</a> &mdash; ${n.status}</h3>
+<p>${types.map(t => `<span class="badge">${t}</span>`).join("")}</p>
+<p><strong>${display(n.account)}</strong> tested <strong>${display(n.title)}</strong>${n.fixture ? " on fixture " + display(n.fixture) : ""}${
+    c.expectedSubject && c.expectedSubject !== n.account ? ". Expected signed-in identity: " + display(c.expectedSubject) : ""}.${
+    c.presentation?.description ? " " + display(c.presentation.description) : ""}</p>
+${rows ? `<table><thead><tr><th>Kind</th><th>Check</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+${extra.length ? "<ul>" + extra.map(e => "<li>" + escape(e) + "</li>").join("") + "</ul>" : ""}
+${n.blocked.length ? `<p>Dependent checks that did not run: ${n.blocked.map(b => "<code>" + escape(b.layer) + "</code>").join(", ")}. They neither passed nor failed.</p>` : ""}
+</article>`;
+}
+
+function problems(cases: Case[]) {
+  const cards = cases.map((c, index) => ({ c, index, n: normalizeCase(c) })).filter(i => i.n.status !== "PASS" || !i.n.complete);
+  return cards.length ? `<section><h2>Problems</h2>\n${cards.map(i => problemCard(i.c, i.index)).join("\n")}</section>` : "";
+}
+
+function caseSection(c: Case, index: number) {
+  const obs = c.observation;
+  const normalized = normalizeCase(c);
+  const {subject, operation} = c.rule;
   const rows = c.checks.map(check => {
     const detail = c.mode === "observe" && "expected" in check ? check as import("./ui-observation.js").UIResult : undefined;
-    const [expected, observed] = detail ? [detail.expected,detail.observed] : evidence[check.layer] ?? [];
+    const [expected, observed] = expectedObserved(c, check);
     const step = detail?.step;
     const binding = step ? `<br>${display(step.purpose)} · Profile ${display(step.profile)} · Screen ${display(step.screen)} · Context ${display(step.expectedContext)}${step.expectedObject ? " · Object " + display(step.expectedObject) : ""}` : "";
     return `<tr><th scope="row">${detail ? escape(detail.group) + " · " : ""}${escape(check.layer)}</th><td><strong>${escape(check.outcome)}</strong></td>
@@ -111,6 +150,8 @@ thead{background:#e8eff3}code{overflow-wrap:anywhere}
 .badges{margin:.25rem 0}.badge{display:inline-block;border:1px solid #52616b;border-radius:1rem;padding:0 .6rem;margin:0 .4rem .25rem 0;font-size:.85rem}
 .badge.pending{border-style:dashed;color:#52616b}.badge.warn,p.warn{background:#fff4d6;border-color:#9a6700}
 p.warn{border-left:.5rem solid #9a6700;padding:.5rem 1rem}
+.problem{border:1px solid #bac8d0;border-left-width:.5rem;border-radius:.25rem;padding:0 1rem .5rem;margin:1rem 0}
+.problem.fail{border-left-color:#b42318}.problem.incomplete,.problem.pass{border-left-color:#9a6700}
 .matrix td,.matrix th{border:1px solid #bac8d0}.matrix .none{color:#52616b}
 .cell{display:block;border-left:.4rem solid;padding:.1rem .5rem;margin:.2rem 0;color:inherit;text-decoration:none}
 .cell.pass{border-color:#1a7f37}.cell.fail{border-color:#b42318;background:#fdecea}.cell.incomplete{border-color:#9a6700;background:#fff4d6}</style></head>
@@ -123,5 +164,6 @@ ${report.cases.some(c => c.mode === "observe") ? "<p>UI observations do not test
 ${report.error ? "<p>" + escape(report.error) + "</p>" : ""}
 ${overview(report.cases)}
 ${matrix(report.cases)}
+${problems(report.cases)}
 ${report.cases.map((c, i) => caseSection(c, i)).join("")}</main></body></html>\n`;
 }

@@ -108,3 +108,36 @@ test("matrix shows which kinds were checked and which were not run", () => {
   const html = renderHTML(report([c]));
   expect(html).toContain("UI; not run: API");
 });
+
+test("a problem card says who tested what, expected versus observed, and what did not run", () => {
+  const c = executeCase("alice/documents.read", "alice", true);
+  c.rule.expect.api = "deny";
+  c.observation = { api: "allow", cleanup: "ok" };
+  c.checks = [row("identity", "PASS"), row("ui", "PASS"), row("api", "FAIL", { category: "server authorization" }),
+    row("apiState", "NOT_RUN")];
+  const html = renderHTML(report([c]));
+  const card = html.slice(html.indexOf('<article class="problem fail">'), html.indexOf("</article>"));
+  expect(card).toContain("Permission mismatch");
+  expect(card).not.toContain("Setup problem");
+  expect(card).toContain("<strong>alice</strong> tested <strong>documents.read</strong>");
+  expect(card).toMatch(/<td>api<\/td><td>deny<\/td><td>allow<\/td>/);
+  expect(card).toContain("server authorization");
+  expect(card).toContain("<code>apiState</code>");
+});
+
+test("a setup problem is not presented as a permission mismatch", () => {
+  const html = renderHTML(report([observeCase("c", "carol", "INCONCLUSIVE", {
+    checks: [row("identity", "INCONCLUSIVE", { group: "prerequisite", reason: "Page could not be opened" }),
+      row("ui.1", "NOT_RUN", { group: "permission" })],
+  })]));
+  const card = html.slice(html.indexOf('<article class="problem incomplete">'), html.indexOf("</article>"));
+  expect(card).toContain("Setup problem");
+  expect(card).not.toContain("Permission mismatch");
+  expect(card).toContain("Page could not be opened");
+  expect(card).toContain("<code>ui.1</code>");
+});
+
+test("a report without problems has no problems section", () => {
+  const html = renderHTML(report([observeCase("a", "alice", "PASS")]));
+  expect(html).not.toContain("<h2>Problems</h2>");
+});
