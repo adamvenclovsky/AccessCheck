@@ -58,6 +58,14 @@ node dist/cli.js doctor $Project --json --non-interactive
 node dist/cli.js run $Intent (Join-Path $Project 'ci.json') --html (Join-Path $Project 'ci.html') --non-interactive
 ```
 
+To see what changed between two runs, compare their saved JSON reports. The comparison is local and offline:
+
+```powershell
+node dist/cli.js compare results/before.json results/after.json results/compare.json --html results/compare.html
+```
+
+It exits 0 when nothing got worse, 1 on a new mismatch or a newly blocked check, and 2 when the reports cannot be compared. See [reading a report and comparing runs](docs/reports-and-compare.md).
+
 ## Configuration and execution model
 
 The TypeScript CLI validates the project and builds a plan from the selected suite. In observation mode the runner opens isolated Playwright contexts using the configured profiles. It verifies the prepared address, identity, readiness, and required workspace, object and preconditions before recording permission evidence. Session paths resolve relative to the project file. Explicit report paths resolve from the calling directory.
