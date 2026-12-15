@@ -17,6 +17,7 @@ import { missingLoginMapping, unavailableLoginCredentials } from "./form-login.j
 import { Back, Cancelled, Prompts, terminalIO, type TerminalSession } from "./onboard-input.js";
 import { withProjectCredentials } from "./credentials.js";
 import { projectInput, projectOverview, reportPaths, unquotePath } from "./project-workflow.js";
+import { compareCommand, compareUsage } from "./compare-command.js";
 
 async function cancellable<T>(action:(signal:AbortSignal)=>Promise<T>) {
   const abort = new AbortController();
@@ -100,6 +101,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     if (menuTerminal) return doctor(path,option === "--json",menuTerminal.signal,nonInteractive,menuTerminal);
     return cancellable(signal => doctor(path,option === "--json",signal,nonInteractive));
   }
+  if (args[0] === "compare") return compareCommand(args.slice(1));
   if (args.at(-1) === "--html") throw Error("Missing HTML report path");
   let html: string | undefined;
   if (args.at(-2) === "--html" && ["run","replay"].includes(args[0] ?? "")) {
@@ -111,7 +113,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
   const path = input && unquotePath(input);
   if (!command || command === "--help") {
     console.log(
-      "npm.cmd run ac                          Open the interactive menu\nnpm.cmd run ac -- onboard [FOLDER]       Set up or update a project\nnpm.cmd run ac -- run FOLDER [--non-interactive]\nnpm.cmd run ac -- doctor FOLDER [--json] [--non-interactive]\n\nAdvanced commands with node dist/cli.js\n  validate PROJECT | plan PROJECT\n  run PROJECT REPORT [--html FILE] [--non-interactive]\n  replay PROJECT EVIDENCE REPORT [--html FILE]",
+      "npm.cmd run ac                          Open the interactive menu\nnpm.cmd run ac -- onboard [FOLDER]       Set up or update a project\nnpm.cmd run ac -- run FOLDER [--non-interactive]\nnpm.cmd run ac -- doctor FOLDER [--json] [--non-interactive]\n\nAdvanced commands with node dist/cli.js\n  validate PROJECT | plan PROJECT\n  run PROJECT REPORT [--html FILE] [--non-interactive]\n  replay PROJECT EVIDENCE REPORT [--html FILE]\n" + compareUsage,
     );
     return 0;
   }
