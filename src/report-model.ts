@@ -12,6 +12,8 @@ export type Case = ReturnType<typeof evaluate> & {
   presentation?: { description: string; target: string; control: string };
   observation?: Observation;
   missing: string[];
+  /** Present on HTTP API checks (project version 4). */
+  api?: { account: string; method: string; path: string; object: string };
 };
 
 /** The JSON report as written by `run` and `replay`. */

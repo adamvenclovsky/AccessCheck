@@ -1,4 +1,5 @@
 import { caseOutcome, summarizeCases } from "./evaluation.js";
+import type { ApiCheckRow } from "./api/evaluate.js";
 import { kinds, normalizeCase, type Case, type CheckRow, type NormalizedCase, type Report, type Status } from "./report-model.js";
 
 const kindLabel = { ui: "UI", api: "API", state: "State" } as const;
@@ -64,6 +65,7 @@ function expectedObserved(c: Case, check: CheckRow): [unknown, unknown] {
   const structured = typeof expect.state === "object";
   const detail = c.mode === "observe" && "expected" in check ? check as import("./ui-observation.js").UIResult : undefined;
   if (detail) return [detail.expected, detail.observed];
+  if (c.mode === "api") { const row = check as ApiCheckRow; return [row.expected, row.observed]; }
   const evidence: Record<string, [unknown, unknown]> = {
     identity: [c.expectedSubject ?? subject, {browser:obs?.browserSubject ?? null, api:obs?.apiSubject ?? null}],
     ui: [expect.ui, obs?.ui], api: [expect.api, obs?.api],
@@ -74,6 +76,12 @@ function expectedObserved(c: Case, check: CheckRow): [unknown, unknown] {
   return evidence[check.layer] ?? [undefined, undefined];
 }
 
+/** Check label; API rows add the examined aspect, e.g. a JSON pointer. */
+function checkLabel(c: Case, check: CheckRow) {
+  const aspect = c.mode === "api" ? (check as ApiCheckRow).aspect : undefined;
+  return escape(check.layer) + (aspect && aspect !== check.layer ? " · " + escape(aspect) : "");
+}
+
 function problemCard(c: Case, index: number) {
   const n = normalizeCase(c);
   const obs = c.observation;
@@ -82,7 +90,7 @@ function problemCard(c: Case, index: number) {
   const row = (type: string, check: CheckRow) => {
     const [expected, observed] = expectedObserved(c, check);
     const detail = "diagnostic" in check ? (check as import("./ui-observation.js").UIResult).diagnostic?.detail : undefined;
-    return `<tr><th scope="row">${type}</th><td>${escape(check.layer)}</td><td>${display(expected)}</td><td>${display(observed)}</td>
+    return `<tr><th scope="row">${type}</th><td>${checkLabel(c, check)}</td><td>${display(expected)}</td><td>${display(observed)}</td>
 <td>${escape(check.reason)}${check.category ? " (" + escape(check.category) + ")" : ""}${detail ? "<br>" + display(detail) : ""}</td></tr>`;
   };
   const rows = [...n.mismatches.map(check => row("Mismatch", check)), ...n.setupIssues.map(check => row("Setup problem", check))].join("");
@@ -114,7 +122,7 @@ function caseSection(c: Case, index: number) {
     const [expected, observed] = expectedObserved(c, check);
     const step = detail?.step;
     const binding = step ? `<br>${display(step.purpose)} · Profile ${display(step.profile)} · Screen ${display(step.screen)} · Context ${display(step.expectedContext)}${step.expectedObject ? " · Object " + display(step.expectedObject) : ""}` : "";
-    return `<tr><th scope="row">${detail ? escape(detail.group) + " · " : ""}${escape(check.layer)}</th><td><strong>${escape(check.outcome)}</strong></td>
+    return `<tr><th scope="row">${detail ? escape(detail.group) + " · " : ""}${checkLabel(c, check)}</th><td><strong>${escape(check.outcome)}</strong></td>
 <td>${display(expected)}</td><td>${display(observed)}</td><td>${escape(check.reason)}${binding}${detail?.diagnostic?.detail ? "<br>" + display(detail.diagnostic.detail) : ""}${detail?.observedAt ? "<br>" + display(detail.observedAt) : ""}
 ${check.category ? "(" + escape(check.category) + ")" : ""}</td></tr>`;
   }).join("");
@@ -122,7 +130,7 @@ ${check.category ? "(" + escape(check.category) + ")" : ""}</td></tr>`;
   return `<section id="case-${index}"><h2>${heading} &mdash; ${caseOutcome(c)}</h2>
 ${badges(normalized)}
 ${c.presentation ? "<p>"+display(c.presentation.description)+"</p>" : ""}
-<p>Rule <code>${escape(c.rule.id)}</code>${c.mode === "observe" ? " · Observe UI · Fixture " + display(c.fixture) : ""} · Coverage <b>${c.complete ? "complete" : "incomplete"}</b>
+<p>${c.api ? "<strong>API check</strong> · " + display(c.api.method + " " + c.api.path) + " · " + display(c.api.object) + " object · " : ""}Rule <code>${escape(c.rule.id)}</code>${c.mode === "observe" ? " · Observe UI · Fixture " + display(c.fixture) : ""} · Coverage <b>${c.complete ? "complete" : "incomplete"}</b>
  · Cleanup <b>${display(obs?.cleanup)}</b></p>
 ${obs?.uiInitial || obs?.apiInitial ? "<p>Observed initial state &middot; UI " + display(obs.uiInitial) + " &middot; API " + display(obs.apiInitial) + "</p>" : ""}
 <table><thead><tr><th>Check</th><th>Result</th><th>Expected</th><th>Observed</th><th>Explanation</th></tr></thead>
@@ -167,6 +175,7 @@ export function renderHTML(report: Report) {
 <p>${counts.planned} planned cases across ${counts.accounts} accounts${report.durationMs === undefined ? "" : ` in ${(report.durationMs/1000).toFixed(1)} seconds`}.
 ${counts.passed} passed, ${counts.failed} failed, ${counts.incomplete} incomplete. Cases with incomplete coverage: ${counts.incompleteCoverage}.</p>
 ${report.cases.some(c => c.mode === "observe") ? "<p>UI observations do not test API enforcement or resulting data changes.</p>" : ""}
+${report.cases.some(c => c.mode === "api") ? "<p>API checks verify server responses only. They do not test the UI or resulting data changes.</p>" : ""}
 <p>Run <code>${escape(report.runId)}</code> · Mode ${escape(report.mode)}</p>
 ${report.error ? "<p>" + escape(report.error) + "</p>" : ""}
 ${overview(report.cases)}

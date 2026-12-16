@@ -15,7 +15,9 @@
     "demo": "npm run build && node scripts/demo.mjs correct",
     "demo:editor": "npm run build && node scripts/demo.mjs editor",
     "demo:unauthorized-update": "npm run build && node scripts/demo.mjs unauthorized-update",
-    "demo:denied-but-mutated": "npm run build && node scripts/demo.mjs denied-but-mutated"
+    "demo:denied-but-mutated": "npm run build && node scripts/demo.mjs denied-but-mutated",
+    "demo:api": "npm run build && node scripts/api-demo.mjs correct",
+    "demo:api-leak": "npm run build && node scripts/api-demo.mjs leak"
   },
   "dependencies": {
     "yaml": "^2.9.1",

@@ -1,0 +1,338 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 4
+    },
+    "environment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "target": {
+          "type": "string",
+          "const": "http-api"
+        },
+        "baseURL": {
+          "type": "string"
+        },
+        "timeoutMs": {
+          "default": 5000,
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 30000
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "baseURL"
+      ],
+      "additionalProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^\\/(?!\\/)[^#\\s]*$"
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "pointer"
+      ],
+      "additionalProperties": false
+    },
+    "accounts": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "tokenEnv": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "expectedIdentity": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "tokenEnv",
+          "expectedIdentity"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "requests": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "const": "GET"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^\\/(?!\\/)[^#\\s]*$"
+          }
+        },
+        "required": [
+          "method",
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "scenarios": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "request": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "own",
+              "foreign"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "params": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "expect": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "allow"
+                  },
+                  "status": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 599
+                    }
+                  },
+                  "json": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "pointer": {
+                              "type": "string"
+                            },
+                            "equals": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "pointer",
+                            "equals"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "pointer": {
+                              "type": "string"
+                            },
+                            "absent": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "pointer",
+                            "absent"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "pointer": {
+                              "type": "string"
+                            },
+                            "someMatch": {
+                              "type": "object",
+                              "properties": {
+                                "pointer": {
+                                  "type": "string"
+                                },
+                                "equals": {
+                                  "type": [
+                                    "string",
+                                    "number",
+                                    "boolean",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "pointer",
+                                "equals"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "pointer",
+                            "someMatch"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "pointer": {
+                              "type": "string"
+                            },
+                            "noneMatch": {
+                              "type": "object",
+                              "properties": {
+                                "pointer": {
+                                  "type": "string"
+                                },
+                                "equals": {
+                                  "type": [
+                                    "string",
+                                    "number",
+                                    "boolean",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "pointer",
+                                "equals"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "pointer",
+                            "noneMatch"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "access",
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string",
+                    "const": "deny"
+                  },
+                  "status": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 599
+                    }
+                  }
+                },
+                "required": [
+                  "access",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "account",
+          "request",
+          "object",
+          "expect"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "suite": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "environment",
+    "identity",
+    "accounts",
+    "requests",
+    "scenarios",
+    "suite"
+  ],
+  "additionalProperties": false
+}

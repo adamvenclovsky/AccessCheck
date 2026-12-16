@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 4,
+  "environment": {
+    "id": "documents-demo",
+    "target": "http-api",
+    "baseURL": "http://127.0.0.1:4180",
+    "timeoutMs": 5000
+  },
+  "identity": {
+    "path": "/api/me",
+    "pointer": "/user/email"
+  },
+  "accounts": {
+    "alice": { "tokenEnv": "AC_API_ALICE", "expectedIdentity": "alice@example.test" },
+    "bob": { "tokenEnv": "AC_API_BOB", "expectedIdentity": "bob@example.test" }
+  },
+  "requests": {
+    "document.read": { "method": "GET", "path": "/api/documents/{id}" },
+    "documents.list": { "method": "GET", "path": "/api/documents" }
+  },
+  "scenarios": [
+    {
+      "id": "alice-reads-own-A",
+      "account": "alice",
+      "request": "document.read",
+      "params": { "id": "doc-A" },
+      "object": "own",
+      "expect": {
+        "access": "allow",
+        "status": [200],
+        "json": [
+          { "pointer": "/id", "equals": "doc-A" },
+          { "pointer": "/owner", "equals": "alice@example.test" }
+        ]
+      }
+    },
+    {
+      "id": "alice-reads-foreign-B",
+      "account": "alice",
+      "request": "document.read",
+      "params": { "id": "doc-B" },
+      "object": "foreign",
+      "expect": { "access": "deny", "status": [403, 404] }
+    },
+    {
+      "id": "bob-reads-own-B",
+      "account": "bob",
+      "request": "document.read",
+      "params": { "id": "doc-B" },
+      "object": "own",
+      "expect": {
+        "access": "allow",
+        "status": [200],
+        "json": [{ "pointer": "/id", "equals": "doc-B" }]
+      }
+    },
+    {
+      "id": "bob-reads-foreign-A",
+      "account": "bob",
+      "request": "document.read",
+      "params": { "id": "doc-A" },
+      "object": "foreign",
+      "expect": { "access": "deny", "status": [403, 404] }
+    },
+    {
+      "id": "bob-list-hides-A",
+      "account": "bob",
+      "request": "documents.list",
+      "object": "foreign",
+      "description": "Bob's document list must not contain Alice's document",
+      "expect": {
+        "access": "allow",
+        "status": [200],
+        "json": [
+          { "pointer": "/items", "noneMatch": { "pointer": "/id", "equals": "doc-A" } },
+          { "pointer": "/items", "someMatch": { "pointer": "/id", "equals": "doc-B" } }
+        ]
+      }
+    }
+  ],
+  "suite": ["alice-reads-own-A", "alice-reads-foreign-B", "bob-reads-own-B", "bob-reads-foreign-A", "bob-list-hides-A"]
+}
