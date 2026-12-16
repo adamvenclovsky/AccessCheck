@@ -9,6 +9,7 @@ import { renderHTML } from "./html.js";
 import { executePlan } from "./runner.js";
 import { parseProject, planExecution } from "./project-modes.js";
 import { evaluateApiCase } from "./api/evaluate.js";
+import { unsetTokens } from "./api/runner.js";
 import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
 import { doctor, readinessOutput } from "./doctor.js";
@@ -188,9 +189,13 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
       }
     }
   }
+  const unsetApiTokens = execution.mode === "api" && command !== "replay"
+    ? await withProjectCredentials(dirname(path),async () => unsetTokens(execution.cases)) : [];
+  for (const {tokenEnv,accounts} of unsetApiTokens)
+    console.error(`Token variable ${tokenEnv} for ${accounts.join(", ")} is not set in the environment or credentials.env. Checks for ${accounts.length === 1 ? "this account" : "these accounts"} will be incomplete.`);
   if (command === "validate" || command === "plan") {
     console.log(JSON.stringify(planned.map(c => ({...c,mode:execution.mode})), null, 2));
-    return planned.some((c) => c.missing.length) ? 2 : 0;
+    return planned.some((c) => c.missing.length) || (command === "plan" && unsetApiTokens.length) ? 2 : 0;
   }
   if (command === "run" && execution.mode === "observe") {
     const accounts = new Set(execution.cases.flatMap(plan => [plan.rule.subject,...plan.steps.map(step => step.profile)]));

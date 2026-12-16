@@ -88,6 +88,17 @@ test.describe("API permission checks", () => {
     });
   });
 
+  test("an own object that the account can no longer read is a finding with exit 1", async ({}, info) => {
+    await withTarget({}, async target => {
+      // The fictional API answers 404 for this object, the same way it hides foreign objects.
+      const config = configFor(target.origin, c => { c.scenarios[0].params.id = "doc-gone"; return c; });
+      const r = await run(info, config, tokensOf(target));
+      expect(r.code, r.output).toBe(1);
+      const own = r.report.cases.find(c => c.caseId === "alice-reads-own-A");
+      expect(row(own, "access")).toMatchObject({ outcome: "FAIL", category: "functional regression" });
+    });
+  });
+
   test("a rejected token stops that account's requests and leaves verification incomplete", async ({}, info) => {
     await withTarget({}, async target => {
       const r = await run(info, configFor(target.origin), { ...tokensOf(target), AC_API_BOB: "expired-token" });
@@ -169,14 +180,41 @@ test.describe("API permission checks", () => {
 
   test("validate and plan work offline, replay is refused", async ({}, info) => {
     const files = { "project.json": JSON.stringify(example()) };
+    const env = { AC_API_ALICE: "token-a", AC_API_BOB: "token-b" };
     const project = info.outputPath("project.json");
-    const validate = await cli(info, ["validate", project], { files });
+    const validate = await cli(info, ["validate", project], { files, env });
     expect(validate.code, validate.output).toBe(0);
-    const plan = JSON.parse((await cli(info, ["plan", project], { files })).output);
+    const planned = await cli(info, ["plan", project], { files, env });
+    expect(planned.code, planned.output).toBe(0);
+    const plan = JSON.parse(planned.output);
     expect(plan.map(c => [c.caseId, c.mode, c.request.path])).toContainEqual(["bob-reads-foreign-A", "api", "/api/documents/doc-A"]);
     const replay = await cli(info, ["replay", project, project, info.outputPath("replay.json")], { files });
     expect(replay.code).toBe(2);
     expect(replay.output).toContain("Version 4 supports validate, plan and run");
+  });
+
+  test("plan warns about unset token variables before anything runs", async ({}, info) => {
+    const files = { "project.json": JSON.stringify(example()) };
+    const project = info.outputPath("project.json");
+    const plan = await cli(info, ["plan", project], { files, env: { AC_API_ALICE: "token-a" } });
+    expect(plan.code).toBe(2);
+    expect(plan.output).toContain("Token variable AC_API_BOB for bob is not set");
+    expect(plan.output).not.toContain("AC_API_ALICE for");
+    expect(plan.output).not.toContain("token-a");
+    // A token in credentials.env next to the project counts as set.
+    const withFile = await cli(info, ["plan", project],
+      { files: { ...files, "credentials.env": "AC_API_BOB=token-b\n" }, env: { AC_API_ALICE: "token-a" } });
+    expect(withFile.code, withFile.output).toBe(0);
+    const validate = await cli(info, ["validate", project], { files });
+    expect(validate.code).toBe(0);
+    expect(validate.output).toContain("Token variable AC_API_ALICE for alice is not set");
+  });
+
+  test("doctor explains that it does not check API projects", async ({}, info) => {
+    const doctor = await cli(info, ["doctor", info.outputPath("project.json")], { files: { "project.json": JSON.stringify(example()) } });
+    expect(doctor.code).toBe(2);
+    expect(doctor.output).toContain("This is a version 4 API check project");
+    expect(doctor.output).not.toContain("Invalid");
   });
 });
 
@@ -227,7 +265,11 @@ test.describe("API configuration validation", () => {
     // An encoded dot segment written in the template itself is still collapsed by URL parsing.
     const config = example();
     config.requests["document.read"].path = "/api/documents/{id}/%2E%2e";
-    expect(issues(config)).toContain("scenarios.0.params: The path cannot contain . or .. segments");
+    expect(issues(config)).toContain("requests.document.read.path: The path cannot contain . or .. segments");
+    expect(issues(config)).not.toContain("scenarios.0.params: The path cannot contain . or .. segments");
+    const identity = example();
+    identity.identity.path = "/api/x/../me";
+    expect(issues(identity)).toContain("identity.path: The path cannot contain . or .. segments");
   });
 
   test("write methods and statuses that are not permission decisions are rejected", () => {
@@ -288,7 +330,9 @@ test.describe("API response classification", () => {
       [deny, response(302), { result: "unavailable", problem: "redirected", status: 302 }],
       [deny, { kind: "failed", reason: "timeout" }, { result: "unavailable", problem: "timeout" }],
       [allow, response(403), { result: "deny", status: 403 }],
-      [allow, response(404), { result: "unavailable", problem: "unexpected_status", status: 404 }],
+      // Losing access to an own object is a finding even when the API hides objects with 404.
+      [allow, response(404), { result: "deny", status: 404 }],
+      [allow, response(400), { result: "deny", status: 400 }],
       [allow, response(204), { result: "unavailable", problem: "unexpected_status", status: 204 }],
       [{ ...allow, json: [{ pointer: "/id", equals: "a" }] }, { kind: "response", status: 200, body: { kind: "unreadable" } },
         { result: "unavailable", problem: "unexpected_body", status: 200 }],
@@ -312,7 +356,22 @@ test.describe("API response classification", () => {
     // A misspelled item pointer must not pass as "no foreign item listed".
     expect(inspectJson({ items: [{ uuid: "a" }] }, { pointer: "/items", noneMatch: { pointer: "/id", equals: "a" } }))
       .toMatchObject({ verdict: "unavailable", observed: "no item has /id" });
-    expect(inspectJson({ items: [] }, { pointer: "/items", noneMatch: { pointer: "/id", equals: "a" } })).toMatchObject({ verdict: "match" });
+    // An empty list may come from a wrong pointer or a filtered page, so it proves nothing.
+    expect(inspectJson({ items: [] }, { pointer: "/items", noneMatch: { pointer: "/id", equals: "a" } }))
+      .toMatchObject({ verdict: "unavailable", observed: "empty list" });
+    expect(inspectJson({ items: [] }, { pointer: "/items", someMatch: { pointer: "/id", equals: "a" } })).toMatchObject({ verdict: "mismatch" });
+  });
+
+  test("an absent check passes only when the field's parent exists", () => {
+    const body = { user: { name: "Bob" }, profile: { salary: 90000 } };
+    expect(inspectJson(body, { pointer: "/user/salary", absent: true })).toMatchObject({ observed: "absent", verdict: "match" });
+    expect(inspectJson(body, { pointer: "/salary", absent: true })).toMatchObject({ verdict: "match" });
+    // A misspelled parent or a moved field must not pass as "not leaked".
+    for (const pointer of ["/usr/salary", "/user/name/salary", "/items/0/salary"])
+      expect(inspectJson(body, { pointer, absent: true }), pointer).toMatchObject({ observed: "parent missing", verdict: "unavailable" });
+    const leak = inspectJson(body, { pointer: "/profile/salary", absent: true });
+    expect(leak).toMatchObject({ observed: "present", verdict: "mismatch" });
+    expect(JSON.stringify(leak)).not.toContain("90000");
   });
 
   test("evaluation keeps unverified identity and missing evidence incomplete", () => {

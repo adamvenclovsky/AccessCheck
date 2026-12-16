@@ -42,9 +42,10 @@ export function inspectIdentity(http: HttpResult, pointer: string, expected: str
 }
 
 /**
- * Classifies a scenario response. Only a success status counts as granted access and only a
- * configured denial status counts as denied access: server errors, rejected credentials,
- * redirects and other statuses leave the decision unknown.
+ * Classifies a scenario response. Only a success status counts as granted access. For an
+ * expected denial only a configured denial status counts as denied; when access is expected,
+ * any remaining 4xx is a denial, so a lost permission is a finding even if the API hides
+ * objects with 404. Server errors, rejected credentials and redirects leave the decision unknown.
  */
 export function inspectResponse(expect: ApiExpectation, http: HttpResult): ResponseEvidence {
   if (http.kind === "failed") return failure(http);
@@ -59,8 +60,8 @@ export function inspectResponse(expect: ApiExpectation, http: HttpResult): Respo
     const body = http.body.value;
     return { result: "allow", status, assertions: expect.json.map(expectation => inspectJson(body, expectation)) };
   }
-  const denials = expect.access === "deny" ? expect.status : [403];
-  if (denials.includes(status)) return { result: "deny", status };
+  const denied = expect.access === "deny" ? expect.status.includes(status) : status >= 400 && status < 500;
+  if (denied) return { result: "deny", status };
   return { result: "unavailable", problem: "unexpected_status", status };
 }
 
@@ -69,13 +70,22 @@ function matchCount(items: Json[], pointer: string, equals: Json) {
   return { comparable: values.some(v => v.found), count: values.filter(v => v.found && v.value === equals).length };
 }
 
+/** True when the object or array that would hold the pointer's last token exists. */
+function parentExists(document: Json, pointer: string) {
+  const parent = resolvePointer(document, pointer.slice(0, pointer.lastIndexOf("/")));
+  return parent.found && parent.value !== null && typeof parent.value === "object";
+}
+
 export function inspectJson(document: Json, expectation: JsonExpectation): AssertionEvidence {
   const { pointer } = expectation;
   const resolved = resolvePointer(document, pointer);
   if ("absent" in expectation) {
     // A forbidden field's value is never copied into the report.
-    return { pointer, check: "absent", expected: "absent", observed: resolved.found ? "present" : "absent",
-      verdict: resolved.found ? "mismatch" : "match" };
+    if (resolved.found) return { pointer, check: "absent", expected: "absent", observed: "present", verdict: "mismatch" };
+    // A missing parent means a wrong pointer or a changed response shape, which proves nothing.
+    if (!parentExists(document, pointer))
+      return { pointer, check: "absent", expected: "absent", observed: "parent missing", verdict: "unavailable" };
+    return { pointer, check: "absent", expected: "absent", observed: "absent", verdict: "match" };
   }
   if ("equals" in expectation) {
     const expected = display(expectation.equals);
@@ -90,7 +100,10 @@ export function inspectJson(document: Json, expectation: JsonExpectation): Asser
   if (!resolved.found || !Array.isArray(resolved.value))
     return { pointer, check, expected, observed: resolved.found ? display(resolved.value) : "missing", verdict: "unavailable" };
   const { comparable, count } = matchCount(resolved.value, match.pointer, match.equals);
-  // Items that all lack the compared field point to a wrong pointer, which must not pass as "no match".
+  // An empty list or items that all lack the compared field may come from a wrong pointer,
+  // which must not pass as "no match". someMatch fails on an empty list as before.
+  if (!resolved.value.length && check === "noneMatch")
+    return { pointer, check, expected, observed: "empty list", verdict: "unavailable" };
   if (resolved.value.length && !comparable)
     return { pointer, check, expected, observed: "no item has " + match.pointer, verdict: "unavailable" };
   return { pointer, check, expected, observed: count + " of " + resolved.value.length + " items match",

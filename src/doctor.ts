@@ -87,7 +87,11 @@ export async function doctor(path:string, json:boolean, signal:AbortSignal,nonIn
     else {
       const raw:unknown = JSON.parse(await readFile(path,"utf8"));
       const project = uiProject.safeParse(raw);
-      diagnostics = project.success
+      const apiChecks = typeof raw === "object" && raw !== null && (raw as {schemaVersion?:unknown}).schemaVersion === 4;
+      diagnostics = apiChecks
+        ? [{level:"blocker",code:"invalid_configuration",message:"Doctor checks UI observation projects only. "+
+          "This is a version 4 API check project: use validate or plan to check it, then run."}]
+        : project.success
         ? await inspectProject(project.data,path,signal,undefined,nonInteractive,progress,terminal)
         : project.error.issues.map(issue => ({level:"blocker",code:"invalid_configuration",
           message:`${issue.path.join(".") || "Project"}: ${issue.message} Doctor requires a version 3 UI observation project.`}));
