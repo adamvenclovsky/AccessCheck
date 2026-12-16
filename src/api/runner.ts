@@ -54,3 +54,11 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
     observation.apiEvidence.response = inspectResponse(c.expect, http);
   }
 }
+
+/** Token variables that are unset or blank, one entry per variable, so a run can warn before it starts. */
+export function unsetTokens(cases: readonly ApiPlannedCase[], credential: (name: string) => string | undefined = credentialValue) {
+  const unset = new Map<string, string[]>();
+  for (const c of cases)
+    if (!credential(c.tokenEnv)?.trim()) unset.set(c.tokenEnv, [...new Set([...(unset.get(c.tokenEnv) ?? []), c.account])]);
+  return [...unset].map(([tokenEnv, accounts]) => ({ tokenEnv, accounts }));
+}

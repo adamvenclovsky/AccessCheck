@@ -90,12 +90,14 @@ export const apiProject = apiShape.superRefine((project, ctx) => {
 
   if (templateParams(project.identity.path).length) issue(["identity", "path"], "The identity path cannot use parameters");
   if (!sameOrigin(project.identity.path)) issue(["identity", "path"], "Expected a same-origin path");
+  if (hasDotSegment(project.identity.path)) issue(["identity", "path"], "The path cannot contain . or .. segments");
   for (const [name, request] of Object.entries(project.requests)) {
     const params = templateParams(request.path);
     if (params.some(param => !paramName.safeParse(param).success))
       issue(["requests", name, "path"], "Parameters must look like {name}");
     else if (!unique(params)) issue(["requests", name, "path"], "Duplicate path parameter");
     if (!sameOrigin(request.path)) issue(["requests", name, "path"], "Expected a same-origin path");
+    if (hasDotSegment(sample(request.path))) issue(["requests", name, "path"], "The path cannot contain . or .. segments");
   }
 
   const scenarioIds = new Set<string>();
@@ -111,7 +113,9 @@ export const apiProject = apiShape.superRefine((project, ctx) => {
       if (!Object.hasOwn(s.params, name)) issue([...path, "params"], "Missing path parameter: " + name);
     for (const name of Object.keys(s.params))
       if (!expected.includes(name)) issue([...path, "params", name], "Unused path parameter");
-    if (expected.every(name => Object.hasOwn(s.params, name)) && hasDotSegment(fillPath(request.path, s.params)))
+    // Template segments are reported on the request; only parameter values are reported here.
+    if (expected.every(name => Object.hasOwn(s.params, name)) && !hasDotSegment(sample(request.path)) &&
+        hasDotSegment(fillPath(request.path, s.params)))
       issue([...path, "params"], "The path cannot contain . or .. segments");
   });
 

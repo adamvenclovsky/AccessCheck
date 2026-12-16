@@ -18,7 +18,7 @@ See [examples/api-documents.json](../examples/api-documents.json) for a complete
 |---|---|
 | `environment.baseURL` | An HTTPS origin, or HTTP on `localhost`, `127.0.0.1` or `[::1]`. Origin only, with no path. |
 | `environment.timeoutMs` | Timeout for each request. Default 5000. |
-| `identity.path`, `identity.pointer` | The identity endpoint and the [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) to the field that identifies the account, such as `/user/email`. |
+| `identity.path`, `identity.pointer` | The identity endpoint (without parameters, `.` or `..` segments) and the [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) to the field that identifies the account, such as `/user/email`. |
 | `accounts.<name>.tokenEnv` | Name of the variable that holds the account's bearer token. |
 | `accounts.<name>.expectedIdentity` | The value the identity field must contain for this token. |
 | `requests.<name>` | `{"method": "GET", "path": "/api/documents/{id}"}`. `{id}` is a parameter. Values are URL-encoded, so a value cannot add path segments or a query. A path that would contain a `.` or `..` segment is rejected, because it would reach a different endpoint. |
@@ -37,7 +37,7 @@ Use separate scenarios for an account's own object and for another account's obj
 
 - `allow` lists the accepted 2xx statuses. Optional `json` expectations compare selected values in the response:
   - `{"pointer": "/id", "equals": "doc-A"}` requires the field to have this value.
-  - `{"pointer": "/salary", "absent": true}` requires the field to be missing.
+  - `{"pointer": "/user/salary", "absent": true}` requires the field to be missing. The object that would hold it (`/user`) must exist; otherwise the check is INCONCLUSIVE, because a misspelled or moved parent proves nothing. A typo in the last token cannot be detected, so pair a leak check with an `equals` check on a sibling field, such as `/user/email`.
   - `{"pointer": "/items", "someMatch": {"pointer": "/id", "equals": "doc-B"}}` requires at least one array item with this value.
   - `{"pointer": "/items", "noneMatch": {"pointer": "/id", "equals": "doc-A"}}` requires that no array item has this value. Use it to check that a list hides other accounts' data.
 - `deny` lists the statuses that count as a correct denial. Some APIs answer `404` to hide another account's object, so list every status you accept. `401` is not allowed here, because it means the token was rejected.
@@ -48,13 +48,13 @@ Use separate scenarios for an account's own object and for another account's obj
 |---|---|
 | 2xx when `deny` is expected | **FAIL**: the server granted forbidden access (`server authorization`). Exit 1. |
 | A listed denial status when `deny` is expected | PASS |
-| `403` when `allow` is expected | **FAIL**: the account lost access (`functional regression`). |
+| Any 4xx except `401` when `allow` is expected, including `404` | **FAIL**: the account lost access (`functional regression`). |
 | A `json` expectation differs | **FAIL**. `absent` and `noneMatch` failures are data leaks (`server authorization`). |
 | 5xx, timeout, unreachable application | INCONCLUSIVE (`environment problem`). A server error never counts as a denial. |
 | 401, missing token, wrong identity | INCONCLUSIVE (`invalid credential`). The account's requests are not sent. |
 | Redirect, unlisted status, unreadable JSON, missing compared field | INCONCLUSIVE (`unexpected response`). Redirects are not followed. |
 
-A `noneMatch` check on a non-empty list in which no item has the compared field is INCONCLUSIVE, because the pointer is probably wrong. An empty list passes.
+A `noneMatch` check is INCONCLUSIVE when the list is empty or no item has the compared field, because the pointer may be wrong or the page may be filtered. Add a `someMatch` check for an object the account should see, so the list cannot be empty in a correct run.
 
 The exit codes are the same as in other modes: 0 for complete success, 1 when at least one finding exists, and 2 for incomplete verification without a finding.
 
@@ -62,11 +62,13 @@ The exit codes are the same as in other modes: 0 for complete success, 1 when at
 
 ```powershell
 npm.cmd run build
+$env:AC_API_ALICE = '<token>'; $env:AC_API_BOB = '<token>'
 node dist/cli.js validate examples\api-documents.json
 node dist/cli.js plan examples\api-documents.json
-$env:AC_API_ALICE = '<token>'; $env:AC_API_BOB = '<token>'
 node dist/cli.js run examples\api-documents.json results\api.json --html results\api.html
 ```
+
+`validate`, `plan` and `run` warn about each token variable that is set neither in the environment nor in `credentials.env` next to the project. `plan` then exits 2. The variable names are printed, never their values. `doctor` checks UI observation projects only.
 
 To try it against a fictional local API, run `npm.cmd run demo:api`. To see a deliberate data leak and exit 1, run `npm.cmd run demo:api-leak`.
 
