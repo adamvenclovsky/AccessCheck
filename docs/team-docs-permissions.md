@@ -51,7 +51,7 @@ Alice's and Bob's scenarios first visit `/profile` and require `Verified` and `A
 | Bob | 200: `id=bob`, `role=member`, `workspace=Marketing`, `verified=true` | `doc-mkt-2` | `doc-mkt-2` 200; `doc-mkt-1` and `doc-eng-1` 403 |
 | Charlie | 200: `id=charlie`, `role=admin`, `workspace=Engineering`, `verified=false` | `doc-eng-1` | `doc-eng-1` 200; both Marketing documents 403 |
 
-The list returns only documents the caller may access, so forbidden IDs are expected to be absent rather than cause an error status for the list. A missing ID returns detail 404. With `BUG_MODE=api_leak`, `doc-mkt-1` incorrectly appears for Bob; the API check, after Member 1's work is complete, must report this discrepancy.
+The list returns only documents the caller may access, so forbidden IDs are expected to be absent rather than cause an error status for the list. A missing ID returns detail 404. With `BUG_MODE=api_leak`, `doc-mkt-1` incorrectly appears for Bob; the API check in `examples/team-docs-api.json` and its integration test must report this discrepancy.
 
 ## AccessCheck configuration and limitations
 
