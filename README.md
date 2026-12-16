@@ -18,6 +18,8 @@ The [first-check walkthrough](docs/first-ui-permission-check.md) covers a fictio
 
 The [manual acceptance walkthrough](docs/manual-acceptance.md) uses the same fictional app to exercise page readiness, report outcomes, and recovery.
 
+To check which accounts can read which data through another application's HTTP API, use a version 4 project. It needs no browser. See [API permission checks](docs/api-checks.md).
+
 ## Commands and results
 
 ```powershell
@@ -58,9 +60,19 @@ node dist/cli.js doctor $Project --json --non-interactive
 node dist/cli.js run $Intent (Join-Path $Project 'ci.json') --html (Join-Path $Project 'ci.html') --non-interactive
 ```
 
+To see what changed between two runs, compare their saved JSON reports. The comparison is local and offline:
+
+```powershell
+node dist/cli.js compare results/before.json results/after.json results/compare.json --html results/compare.html
+```
+
+It exits 0 when nothing got worse, 1 on a new mismatch or a newly blocked check, and 2 when the reports cannot be compared. See [reading a report and comparing runs](docs/reports-and-compare.md).
+
 ## Configuration and execution model
 
 The TypeScript CLI validates the project and builds a plan from the selected suite. In observation mode the runner opens isolated Playwright contexts using the configured profiles. It verifies the prepared address, identity, readiness, and required workspace, object and preconditions before recording permission evidence. Session paths resolve relative to the project file. Explicit report paths resolve from the calling directory.
+
+Version 4 sends bearer-authenticated `GET` requests without a browser. It verifies each account's API identity before that account's requests and compares the HTTP status and selected JSON values. Server errors, rejected tokens and unexpected responses make a check inconclusive. They are never treated as a correct denial.
 
 Versions 1 and 2 use execution adapters for the managed or standalone demo. The adapters verify independent browser and API subjects, isolate fixtures by channel, observe initial and resulting state, and attempt cleanup. Version 1 supports title expectations. Version 2 compares named scalar fields with exact equality. Missing evidence makes a check inconclusive. The evaluator preserves a demonstrated contradiction even when other evidence is missing. Reports are written through temporary sibling files, JSON before HTML.
 

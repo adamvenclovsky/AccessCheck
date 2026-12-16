@@ -4,15 +4,23 @@ import type { ApplicationAdapter, CaseSession, PlannedCase } from "./adapter-sdk
 import { ExecutionProblem, type Observation } from "./evaluation.js";
 import { collectUI } from "./ui-observation.js";
 import type { UIPlan, UIProject } from "./ui-project.js";
+import { collectApi } from "./api/runner.js";
+import type { ApiPlannedCase } from "./api/plan.js";
+import type { ApiProject } from "./api/schema.js";
 
 export type ExecutionPlan =
   | {mode:"observe"; project:UIProject; path:string; cases:UIPlan[]}
-  | {mode:"execute"; adapter:ApplicationAdapter; cases:PlannedCase[]};
+  | {mode:"execute"; adapter:ApplicationAdapter; cases:PlannedCase[]}
+  | {mode:"api"; project:ApiProject; cases:ApiPlannedCase[]};
 
 export function executePlan(plan:ExecutionPlan, runId:string, record:(obs:Observation)=>void, signal:AbortSignal, live?:LiveSessions,
-  nonInteractive = false,progress?:(message:string)=>void,terminal?:TerminalSession) {
-  return plan.mode === "observe" ? collectUI(plan.project,plan.path,plan.cases,record,signal,"observe",live,nonInteractive,progress,terminal) :
-    collect(plan.adapter,plan.cases,runId,record,signal);
+  nonInteractive = false,progress?:(message:string)=>void,terminal?:TerminalSession):Promise<unknown> {
+  switch (plan.mode) {
+    case "observe": return collectUI(plan.project,plan.path,plan.cases,record,signal,"observe",live,nonInteractive,progress,terminal);
+    case "execute": return collect(plan.adapter,plan.cases,runId,record,signal);
+    case "api": return collectApi(plan.project,plan.cases,record,signal);
+    default: return plan satisfies never;
+  }
 }
 
 export async function collect(adapter: ApplicationAdapter, cases: PlannedCase[], runId: string,
