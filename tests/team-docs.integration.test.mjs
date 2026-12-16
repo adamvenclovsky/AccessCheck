@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const projectPath = resolve("examples/team-docs-ui.json");
+const apiProjectPath = resolve("examples/team-docs-api.json");
 const serverPath = resolve("test-apps/team-docs/server.mjs");
 
 async function startServer(bugMode) {
@@ -95,6 +96,56 @@ test("Team Docs UI checks pass healthy app, detect UI regression, and block fail
       await once(server.child, "exit");
     }
     // Reports contain only the fictional Team Docs seed data and live in the OS temp folder.
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Team Docs API checks pass healthy app and report the api_leak access", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "accesscheck-team-docs-api-"));
+  const source = JSON.parse(await readFile(apiProjectPath, "utf8"));
+  const env = {
+    ...process.env,
+    TEAM_DOCS_API_ALICE_TOKEN: "teamdocs-alice-token",
+    TEAM_DOCS_API_BOB_TOKEN: "teamdocs-bob-token",
+    TEAM_DOCS_API_CHARLIE_TOKEN: "teamdocs-charlie-token",
+  };
+  let server;
+  try {
+    for (const variant of [
+      { mode: undefined, expected: 0 },
+      { mode: "api_leak", expected: 1 },
+    ]) {
+      server = await startServer(variant.mode);
+      await reset(server.origin);
+      const config = { ...source, environment: { ...source.environment, baseURL: server.origin } };
+      const configPath = join(directory, `project-${variant.mode ?? "healthy"}.json`);
+      const reportPath = join(directory, `report-${variant.mode ?? "healthy"}.json`);
+      await writeFile(configPath, JSON.stringify(config));
+      let result;
+      try {
+        result = await exec(process.execPath, ["dist/cli.js", "run", configPath, reportPath], { env });
+      } catch (error) {
+        result = { code: Number(error.code), stdout: error.stdout, stderr: error.stderr };
+      }
+      const report = JSON.parse(await readFile(reportPath, "utf8"));
+      const failedCases = report.cases.filter(item => item.checks.some(row => row.outcome === "FAIL")).map(item => item.caseId);
+      expect(result.code ?? 0, `${variant.mode ?? "healthy"} API run failed:\n${result.stderr ?? ""}\n${JSON.stringify(failedCases)}`).toBe(variant.expected);
+      if (variant.expected === 0) expect(report).toMatchObject({ complete: true, failed: false });
+      if (variant.expected === 1) {
+        expect(report).toMatchObject({ complete: true, failed: true });
+        expect(failedCases).toContain("bob-list");
+        expect(failedCases).toContain("bob-denied-mkt-1");
+        expect(JSON.stringify(report)).toContain("doc-mkt-1");
+      }
+      server.child.kill();
+      await once(server.child, "exit");
+      server = undefined;
+    }
+  } finally {
+    if (server?.child.exitCode === null) {
+      server.child.kill();
+      await once(server.child, "exit");
+    }
     await rm(directory, { recursive: true, force: true });
   }
 });
