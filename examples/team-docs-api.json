@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 4,
+  "environment": {
+    "id": "team-docs-api",
+    "target": "http-api",
+    "baseURL": "http://127.0.0.1:4176",
+    "timeoutMs": 5000
+  },
+  "identity": { "path": "/api/me", "pointer": "/id" },
+  "accounts": {
+    "alice": { "tokenEnv": "TEAM_DOCS_API_ALICE_TOKEN", "expectedIdentity": "alice" },
+    "bob": { "tokenEnv": "TEAM_DOCS_API_BOB_TOKEN", "expectedIdentity": "bob" },
+    "charlie": { "tokenEnv": "TEAM_DOCS_API_CHARLIE_TOKEN", "expectedIdentity": "charlie" }
+  },
+  "requests": {
+    "identity.read": { "method": "GET", "path": "/api/me" },
+    "documents.list": { "method": "GET", "path": "/api/documents" },
+    "document.read": { "method": "GET", "path": "/api/documents/{id}" }
+  },
+  "scenarios": [
+    { "id": "alice-identity", "account": "alice", "request": "identity.read", "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/id", "equals": "alice" }, { "pointer": "/role", "equals": "admin" }, { "pointer": "/workspace", "equals": "Marketing" }, { "pointer": "/verified", "equals": true }] } },
+    { "id": "alice-list", "account": "alice", "request": "documents.list", "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/documents", "someMatch": { "pointer": "/id", "equals": "doc-mkt-1" } }, { "pointer": "/documents", "someMatch": { "pointer": "/id", "equals": "doc-mkt-2" } }, { "pointer": "/documents", "noneMatch": { "pointer": "/id", "equals": "doc-eng-1" } }] } },
+    { "id": "alice-detail-mkt-1", "account": "alice", "request": "document.read", "params": { "id": "doc-mkt-1" }, "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/document/id", "equals": "doc-mkt-1" }] } },
+    { "id": "alice-detail-mkt-2", "account": "alice", "request": "document.read", "params": { "id": "doc-mkt-2" }, "object": "foreign", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/document/id", "equals": "doc-mkt-2" }] } },
+    { "id": "alice-denied-eng-1", "account": "alice", "request": "document.read", "params": { "id": "doc-eng-1" }, "object": "foreign", "expect": { "access": "deny", "status": [403] } },
+    { "id": "bob-identity", "account": "bob", "request": "identity.read", "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/id", "equals": "bob" }, { "pointer": "/role", "equals": "member" }, { "pointer": "/workspace", "equals": "Marketing" }, { "pointer": "/verified", "equals": true }] } },
+    { "id": "bob-list", "account": "bob", "request": "documents.list", "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/documents", "someMatch": { "pointer": "/id", "equals": "doc-mkt-2" } }, { "pointer": "/documents", "noneMatch": { "pointer": "/id", "equals": "doc-mkt-1" } }, { "pointer": "/documents", "noneMatch": { "pointer": "/id", "equals": "doc-eng-1" } }] } },
+    { "id": "bob-detail-mkt-2", "account": "bob", "request": "document.read", "params": { "id": "doc-mkt-2" }, "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/document/id", "equals": "doc-mkt-2" }] } },
+    { "id": "bob-denied-mkt-1", "account": "bob", "request": "document.read", "params": { "id": "doc-mkt-1" }, "object": "foreign", "expect": { "access": "deny", "status": [403] } },
+    { "id": "bob-denied-eng-1", "account": "bob", "request": "document.read", "params": { "id": "doc-eng-1" }, "object": "foreign", "expect": { "access": "deny", "status": [403] } },
+    { "id": "charlie-identity", "account": "charlie", "request": "identity.read", "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/id", "equals": "charlie" }, { "pointer": "/role", "equals": "admin" }, { "pointer": "/workspace", "equals": "Engineering" }, { "pointer": "/verified", "equals": false }] } },
+    { "id": "charlie-list", "account": "charlie", "request": "documents.list", "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/documents", "someMatch": { "pointer": "/id", "equals": "doc-eng-1" } }, { "pointer": "/documents", "noneMatch": { "pointer": "/id", "equals": "doc-mkt-1" } }, { "pointer": "/documents", "noneMatch": { "pointer": "/id", "equals": "doc-mkt-2" } }] } },
+    { "id": "charlie-detail-eng-1", "account": "charlie", "request": "document.read", "params": { "id": "doc-eng-1" }, "object": "own", "expect": { "access": "allow", "status": [200], "json": [{ "pointer": "/document/id", "equals": "doc-eng-1" }] } },
+    { "id": "charlie-denied-mkt-1", "account": "charlie", "request": "document.read", "params": { "id": "doc-mkt-1" }, "object": "foreign", "expect": { "access": "deny", "status": [403] } },
+    { "id": "charlie-denied-mkt-2", "account": "charlie", "request": "document.read", "params": { "id": "doc-mkt-2" }, "object": "foreign", "expect": { "access": "deny", "status": [403] } }
+  ],
+  "suite": ["alice-identity", "alice-list", "alice-detail-mkt-1", "alice-detail-mkt-2", "alice-denied-eng-1", "bob-identity", "bob-list", "bob-detail-mkt-2", "bob-denied-mkt-1", "bob-denied-eng-1", "charlie-identity", "charlie-list", "charlie-detail-eng-1", "charlie-denied-mkt-1", "charlie-denied-mkt-2"]
+}

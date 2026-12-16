@@ -57,9 +57,7 @@ The list returns only documents the caller may access, so forbidden IDs are expe
 
 The UI scenarios are in [team-docs-ui.json](../examples/team-docs-ui.json) and can be checked with the existing commands `node dist/cli.js validate examples/team-docs-ui.json`, `plan`, and `run`. The configuration uses supported form sign-in and application selectors; it requires no changes to `src/`.
 
-The current UI configuration cannot call the read API with a bearer token, verify JSON identity, or check the set of IDs returned in JSON. It also cannot safely classify API 403/404 as object-level denials and distinguish them from server errors. This is feedback for the API owner (Member 1); a UI-only PASS does not confirm server authorization. This UI configuration also cannot verify Bob's direct `/settings` attempt returning HTTP 403.
-
-After Member 1's work is complete, checks for `GET /api/me`, `GET /api/documents`, and `GET /api/documents/:id` will be added to a separate API configuration in `examples/`, according to the API table above. This will be a configuration without a browser session, using bearer tokens referenced through environment variables; it will use the same `validate`, `plan`, and `run` commands. Any missing support will be documented here, without changes to `src/` as part of Member 3's work.
+A UI-only PASS does not confirm server authorization. The UI configuration also cannot verify Bob's direct `/settings` attempt returning HTTP 403. The separate [API configuration](../examples/team-docs-api.json) checks `/api/me`, the visible document IDs from `/api/documents`, and allowed or denied `/api/documents/:id` reads for all three accounts. It uses bearer tokens from environment variables and the same `validate`, `plan`, and `run` commands; the API table above defines its expected results.
 
 ### Feedback: unavailable API target on Windows
 

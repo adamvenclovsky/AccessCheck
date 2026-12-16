@@ -4,7 +4,7 @@ This procedure starts from a clean checkout. Run commands from the repository ro
 
 ## 1. Prepare the environment
 
-Install Node.js `22.21.x` and Git. Then clone the repository and change into it:
+Install Node.js `>=22.21.0 <23` and Git, matching the supported range in `package.json`. Then clone the repository and change into it:
 
 ```sh
 git clone <URL-repozitare>
@@ -41,6 +41,8 @@ Validate the Team Docs configuration and display the check plan:
 ```sh
 node dist/cli.js validate examples/team-docs-ui.json
 node dist/cli.js plan examples/team-docs-ui.json
+node dist/cli.js validate examples/team-docs-api.json
+node dist/cli.js plan examples/team-docs-api.json
 ```
 
 These two commands do not require the application to be running or any credentials.
@@ -92,6 +94,24 @@ node dist/cli.js run examples/team-docs-ui.json results/team-docs.json --html re
 
 AccessCheck creates `results/team-docs.json` and `results/team-docs.html` during the run. These are local reports for a fictional demo environment. UI checks alone do not confirm API authorization.
 
+For API checks, set the demo bearer tokens. In Bash:
+
+```sh
+export TEAM_DOCS_API_ALICE_TOKEN=teamdocs-alice-token
+export TEAM_DOCS_API_BOB_TOKEN=teamdocs-bob-token
+export TEAM_DOCS_API_CHARLIE_TOKEN=teamdocs-charlie-token
+node dist/cli.js run examples/team-docs-api.json results/team-docs-api.json --html results/team-docs-api.html
+```
+
+In PowerShell:
+
+```powershell
+$env:TEAM_DOCS_API_ALICE_TOKEN = 'teamdocs-alice-token'
+$env:TEAM_DOCS_API_BOB_TOKEN = 'teamdocs-bob-token'
+$env:TEAM_DOCS_API_CHARLIE_TOKEN = 'teamdocs-charlie-token'
+node dist/cli.js run examples/team-docs-api.json results/team-docs-api.json --html results/team-docs-api.html
+```
+
 ## 5. Run the automated tests
 
 For all automated tests, install Chromium (and, on Linux, system dependencies if needed), then run:
@@ -107,11 +127,11 @@ In Windows PowerShell, use `npx.cmd playwright install chromium` and `npm.cmd te
 npx playwright test tests/team-docs.integration.test.mjs
 ```
 
-The test automatically starts and stops separate Team Docs instances, uses available ports, and resets the fictional data before each scenario. It starts `ui_control` mode for the known regression; it also checks the incomplete run when a precondition is not met.
+The test automatically starts and stops separate Team Docs instances, uses available ports, and resets the fictional data before each scenario. It checks healthy UI and API runs, `ui_control` and `api_leak` regressions, and the incomplete UI run when a precondition is not met.
 
 ## Notes from practical onboarding verification
 
-- **Verification environment and result:** The procedure was followed on macOS from a clean clone of this branch in a temporary directory, using Node.js `v24.1.0`. The verified steps were `npm ci`, `npx playwright install chromium`, `npm run build`, `npm run typecheck`, `node dist/cli.js validate examples/team-docs-ui.json`, `node dist/cli.js plan examples/team-docs-ui.json`, `node dist/cli.js run examples/team-docs-ui.json ...`, and `npm test`; all 153 tests passed. `npm ci` printed an `EBADENGINE` warning because `package.json` specifies Node.js `>=22.21.0 <23`.
+- **Verification environment and result:** On macOS with Node.js `v24.1.0`, the requested `npm run build && npm run typecheck && npx playwright test tests/team-docs.integration.test.mjs` completed with both integration tests passing. The UI test covers healthy, `ui_control`, and failed-precondition runs; the API test covers healthy and `api_leak` runs, including the reported Bob access to `doc-mkt-1`.
 - **Help needed at steps 1 and 5 (install dependencies and run tests):** A new user on a machine without cached browser binaries must run `npx playwright install chromium` before `npm test` or `node dist/cli.js run`. Step 5 repeats the install command so the test setup is self-contained.
 - **Help needed at steps 2 and 4 (validate/plan and run):** `validate` and `plan` need no running app or credentials, but `run` does. Before step 4, start the Team Docs server at the configured URL and port in a separate terminal and export the `TEAM_DOCS_*_USER` and `TEAM_DOCS_*_PASSWORD` variables. The integration test starts its own temporary server and sets these values automatically.
-- **Help needed at steps 1 and 2 (supported Node.js version):** The clean-clone verification used Node.js `v24.1.0`, which is outside the range declared in `package.json` and causes the `EBADENGINE` warning during `npm ci`. The documented supported version is Node.js `22.21.x`; use it to avoid this warning. Despite the warning, build, typecheck, validate, plan, run, and all 153 tests completed successfully in the verification environment.
+- **Help needed at steps 1 and 2 (supported Node.js version):** Use a Node.js release in the `>=22.21.0 <23` range declared in `package.json`. This integration run used `v24.1.0` and passed, but that version is outside the supported range.

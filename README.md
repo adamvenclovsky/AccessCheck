@@ -20,6 +20,8 @@ The [manual acceptance walkthrough](docs/manual-acceptance.md) uses the same fic
 
 To check which accounts can read which data through another application's HTTP API, use a version 4 project. It needs no browser. See [API permission checks](docs/api-checks.md).
 
+[Team Docs](test-apps/team-docs/) is the shared fictional UI and API integration target, with ready-to-run [UI](examples/team-docs-ui.json) and [API](examples/team-docs-api.json) projects.
+
 ## Commands and results
 
 ```powershell
