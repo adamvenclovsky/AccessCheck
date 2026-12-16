@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 3,
+  "environment": { "id": "team-docs-local", "target": "browser-observation", "baseURL": "http://127.0.0.1:4176", "timeoutMs": 3000 },
+  "profiles": [
+    { "id": "alice", "expectedIdentity": "alice", "authMode": "form", "form": { "page": "/login", "credentials": { "username_env": "TEAM_DOCS_ALICE_USER", "password_env": "TEAM_DOCS_ALICE_PASSWORD" }, "bindings": { "username": { "by": "testId", "testId": "username" }, "password": { "by": "testId", "testId": "password" }, "submit": { "by": "testId", "testId": "sign-in" } } } },
+    { "id": "bob", "expectedIdentity": "bob", "authMode": "form", "form": { "page": "/login", "credentials": { "username_env": "TEAM_DOCS_BOB_USER", "password_env": "TEAM_DOCS_BOB_PASSWORD" }, "bindings": { "username": { "by": "testId", "testId": "username" }, "password": { "by": "testId", "testId": "password" }, "submit": { "by": "testId", "testId": "sign-in" } } } },
+    { "id": "charlie", "expectedIdentity": "charlie", "authMode": "form", "form": { "page": "/login", "credentials": { "username_env": "TEAM_DOCS_CHARLIE_USER", "password_env": "TEAM_DOCS_CHARLIE_PASSWORD" }, "bindings": { "username": { "by": "testId", "testId": "username" }, "password": { "by": "testId", "testId": "password" }, "submit": { "by": "testId", "testId": "sign-in" } } } }
+  ],
+  "screens": [
+    { "id": "documents", "containers": [{ "id": "account", "locator": { "by": "testId", "testId": "account" } }, { "id": "main", "locator": { "by": "role", "role": "main", "name": "Documents" } }, { "id": "navigation", "locator": { "by": "role", "role": "navigation", "name": "Workspace" } }], "elements": [
+      { "id": "identity", "within": "account", "locator": { "by": "testId", "testId": "identity" } }, { "id": "role", "within": "account", "locator": { "by": "testId", "testId": "role" } }, { "id": "workspace", "within": "account", "locator": { "by": "testId", "testId": "workspace" } },
+      { "id": "ready", "within": "main", "locator": { "by": "testId", "testId": "page-ready" } }, { "id": "doc-id", "within": "main", "locator": { "by": "testId", "testId": "document-id" } }, { "id": "title", "within": "main", "locator": { "by": "testId", "testId": "document-title" } }, { "id": "doc-workspace", "within": "main", "locator": { "by": "testId", "testId": "document-workspace" } }, { "id": "edit", "within": "main", "locator": { "by": "testId", "testId": "edit-document" } }, { "id": "delete", "within": "main", "locator": { "by": "testId", "testId": "delete-document" } }, { "id": "settings", "within": "navigation", "locator": { "by": "testId", "testId": "workspace-settings" } }
+    ], "identity": "identity", "ready": "ready", "object": "doc-id", "context": "workspace", "objectContext": "doc-workspace" },
+    { "id": "profile", "containers": [{ "id": "account", "locator": { "by": "testId", "testId": "account" } }, { "id": "main", "locator": { "by": "role", "role": "main", "name": "Profile" } }], "elements": [
+      { "id": "identity", "within": "account", "locator": { "by": "testId", "testId": "identity" } }, { "id": "workspace", "within": "account", "locator": { "by": "testId", "testId": "workspace" } }, { "id": "verification", "within": "main", "locator": { "by": "testId", "testId": "verification" } }, { "id": "project-status", "within": "main", "locator": { "by": "testId", "testId": "project-status" } }
+    ], "identity": "identity", "ready": "verification", "context": "workspace" }
+  ],
+  "fixtures": [
+    { "id": "alice-doc", "screen": "documents", "path": "/documents/doc-mkt-1", "objectText": "doc-mkt-1", "contextText": "Marketing", "preconditions": [] },
+    { "id": "bob-doc", "screen": "documents", "path": "/documents/doc-mkt-2", "objectText": "doc-mkt-2", "contextText": "Marketing", "preconditions": [] },
+    { "id": "charlie-doc", "screen": "documents", "path": "/documents/doc-eng-1", "objectText": "doc-eng-1", "contextText": "Engineering", "preconditions": [] }
+  ],
+  "scenarios": [
+    { "id": "alice-own-edit", "mode": "observe", "profile": "alice", "fixture": "alice-doc", "operation": "documents.edit", "assertions": [{ "element": "edit", "check": "enabled" }, { "element": "delete", "check": "enabled" }, { "element": "settings", "check": "visible" }], "steps": [{ "id": "alice-profile", "purpose": "Verify profile prerequisite and workspace", "screen": "profile", "path": "/profile", "binding": "fixtureContext", "assertions": [{ "element": "verification", "check": "text", "equals": "Verified" }, { "element": "project-status", "check": "text", "equals": "Active project: Team Docs" }] }] },
+    { "id": "alice-other-owner", "mode": "observe", "profile": "alice", "fixture": "bob-doc", "operation": "documents.edit", "assertions": [{ "element": "edit", "check": "enabled" }, { "element": "delete", "check": "enabled" }, { "element": "settings", "check": "visible" }] },
+    { "id": "bob-own-edit", "mode": "observe", "profile": "bob", "fixture": "bob-doc", "operation": "documents.edit", "assertions": [{ "element": "edit", "check": "enabled" }, { "element": "delete", "check": "disabled" }, { "element": "settings", "check": "absent" }], "steps": [{ "id": "bob-profile", "purpose": "Verify profile prerequisite and workspace", "screen": "profile", "path": "/profile", "binding": "fixtureContext", "assertions": [{ "element": "verification", "check": "text", "equals": "Verified" }, { "element": "project-status", "check": "text", "equals": "Active project: Team Docs" }] }] },
+    { "id": "charlie-own-edit", "mode": "observe", "profile": "charlie", "fixture": "charlie-doc", "operation": "documents.edit", "assertions": [{ "element": "edit", "check": "enabled" }, { "element": "delete", "check": "enabled" }, { "element": "settings", "check": "visible" }] },
+    { "id": "bob-other-owner", "mode": "observe", "profile": "bob", "fixture": "alice-doc", "operation": "documents.edit", "assertions": [{ "element": "edit", "check": "disabled" }, { "element": "delete", "check": "disabled" }, { "element": "settings", "check": "absent" }] }
+  ],
+  "suite": ["alice-own-edit", "alice-other-owner", "bob-own-edit", "charlie-own-edit", "bob-other-owner"]
+}
