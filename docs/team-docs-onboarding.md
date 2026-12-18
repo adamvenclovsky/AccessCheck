@@ -36,16 +36,40 @@ npm run typecheck
 
 In Windows PowerShell, use `npm.cmd run build` and `npm.cmd run typecheck`.
 
-Validate the Team Docs configuration and display the check plan:
+Validate both Team Docs configurations and display the UI check plan:
 
 ```sh
 node dist/cli.js validate examples/team-docs-ui.json
 node dist/cli.js plan examples/team-docs-ui.json
 node dist/cli.js validate examples/team-docs-api.json
-node dist/cli.js plan examples/team-docs-api.json
 ```
 
-These two commands do not require the application to be running or any credentials.
+These commands work offline without credentials. API validation may warn about
+missing token variables and still succeed if the configuration is valid.
+
+The API plan also works offline. It lists the checks and exits with code 2
+if any selected account's token variable is missing. Set the fictional bearer
+tokens in the terminal you will use for planning and running AccessCheck.
+
+In Bash:
+
+```sh
+export TEAM_DOCS_API_ALICE_TOKEN=teamdocs-alice-token
+export TEAM_DOCS_API_BOB_TOKEN=teamdocs-bob-token
+export TEAM_DOCS_API_CHARLIE_TOKEN=teamdocs-charlie-token
+```
+
+In PowerShell:
+
+```powershell
+$env:TEAM_DOCS_API_ALICE_TOKEN = 'teamdocs-alice-token'
+$env:TEAM_DOCS_API_BOB_TOKEN = 'teamdocs-bob-token'
+$env:TEAM_DOCS_API_CHARLIE_TOKEN = 'teamdocs-charlie-token'
+```
+
+```sh
+node dist/cli.js plan examples/team-docs-api.json
+```
 
 ## 3. Start Team Docs manually
 
@@ -94,21 +118,9 @@ node dist/cli.js run examples/team-docs-ui.json results/team-docs.json --html re
 
 AccessCheck creates `results/team-docs.json` and `results/team-docs.html` during the run. These are local reports for a fictional demo environment. UI checks alone do not confirm API authorization.
 
-For API checks, set the demo bearer tokens. In Bash:
+Run the API checks from the terminal where you set the demo bearer tokens in step 2:
 
 ```sh
-export TEAM_DOCS_API_ALICE_TOKEN=teamdocs-alice-token
-export TEAM_DOCS_API_BOB_TOKEN=teamdocs-bob-token
-export TEAM_DOCS_API_CHARLIE_TOKEN=teamdocs-charlie-token
-node dist/cli.js run examples/team-docs-api.json results/team-docs-api.json --html results/team-docs-api.html
-```
-
-In PowerShell:
-
-```powershell
-$env:TEAM_DOCS_API_ALICE_TOKEN = 'teamdocs-alice-token'
-$env:TEAM_DOCS_API_BOB_TOKEN = 'teamdocs-bob-token'
-$env:TEAM_DOCS_API_CHARLIE_TOKEN = 'teamdocs-charlie-token'
 node dist/cli.js run examples/team-docs-api.json results/team-docs-api.json --html results/team-docs-api.html
 ```
 
@@ -134,5 +146,5 @@ The test automatically starts and stops separate Team Docs instances, uses avail
 - **Local practical run:** On macOS with Node.js `v24.1.0`, `npm run build && npm run typecheck && npx playwright test tests/team-docs.integration.test.mjs` completed with both integration tests passing. This records the local verification environment; it is outside the project's supported Node.js range (`>=22.21.0 <23`). The UI test covers healthy, `ui_control`, and failed-precondition runs; the API test covers healthy and `api_leak` runs, including the reported Bob access to `doc-mkt-1`.
 - **Supported CI run:** GitHub Actions [CI #8 for commit `6ec9251`](https://github.com/adamvenclovsky/AccessCheck/actions?query=commit%3A6ec9251) completed successfully on Linux and Windows using Node.js `22.21.x`, the supported project and CI version.
 - **Help needed at steps 1 and 5 (install dependencies and run tests):** A new user on a machine without cached browser binaries must run `npx playwright install chromium` before `npm test` or `node dist/cli.js run`. Step 5 repeats the install command so the test setup is self-contained.
-- **Help needed at steps 2 and 4 (validate/plan and run):** `validate` and `plan` need no running app or credentials, but `run` does. Before step 4, start the Team Docs server at the configured URL and port in a separate terminal and export the `TEAM_DOCS_*_USER` and `TEAM_DOCS_*_PASSWORD` variables. The integration test starts its own temporary server and sets these values automatically.
+- **Help needed at steps 2 and 4 (validate/plan and run):** Set the API token variables before running the API plan. Validation and planning work offline. For live checks, start Team Docs at the configured URL and port and supply the UI sign-in credentials or API tokens as appropriate. The integration tests start their own temporary servers and set the demo credentials automatically.
 - **Help needed at steps 1 and 2 (supported Node.js version):** Use a Node.js release in the `>=22.21.0 <23` range declared in `package.json`; the separate local practical run above used `v24.1.0`, outside that range.

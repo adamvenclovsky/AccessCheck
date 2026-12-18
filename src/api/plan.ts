@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Check, Rule } from "../core.js";
 import { fillPath, type ApiExpectation, type ApiProject } from "./schema.js";
 
@@ -9,6 +10,7 @@ export interface ApiPlannedCase {
   missing: Check[];
   account: string;
   tokenEnv: string;
+  params: Record<string, string>;
   request: { name: string; method: "GET"; template: string; path: string };
   object: "own" | "foreign";
   expect: ApiExpectation;
@@ -30,6 +32,7 @@ export function apiPlan(project: ApiProject): ApiPlannedCase[] {
       missing: [],
       account: scenario.account,
       tokenEnv: account.tokenEnv,
+      params: scenario.params,
       request: { name: scenario.request, method: request.method, template: request.path,
         path: fillPath(request.path, scenario.params) },
       object: scenario.object,
@@ -41,4 +44,22 @@ export function apiPlan(project: ApiProject): ApiPlannedCase[] {
       },
     };
   });
+}
+
+/** Identifies the selected test without storing config literals or reading credentials. */
+export function apiDefinitionHash(project: ApiProject, c: ApiPlannedCase): string {
+  const definition = {
+    version: 1,
+    account: c.account,
+    tokenEnv: c.tokenEnv,
+    identity: [project.identity.path, project.identity.pointer, c.expectedSubject],
+    request: c.request,
+    params: Object.entries(c.params).sort(),
+    object: c.object,
+    access: c.expect.access,
+    statuses: [...c.expect.status].sort((a, b) => a - b),
+    // Order matters because report assertions are associated with evidence by position.
+    json: c.expect.access === "allow" ? c.expect.json ?? [] : [],
+  };
+  return createHash("sha256").update(JSON.stringify(definition)).digest("hex");
 }

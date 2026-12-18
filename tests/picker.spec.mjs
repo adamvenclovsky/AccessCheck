@@ -78,7 +78,11 @@ async function wizard(answers = {}, selectors = {}, intentFirst = false, run) {
               await page.close();
               return;
             }
-            if (selectors.escape === task) { await picker.keyboard.press("Escape"); return; }
+            if (selectors.escape === task) {
+              // Cancellation closes the picker on keydown, so there is no tab to receive keyup.
+              await Promise.all([picker.waitForEvent("close"), picker.keyboard.down("Escape")]);
+              return;
+            }
             await chooseImage(picker,await selectionBox(page,task));
           })());
         });

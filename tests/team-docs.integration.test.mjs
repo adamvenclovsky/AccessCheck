@@ -10,6 +10,20 @@ const exec = promisify(execFile);
 const projectPath = resolve("examples/team-docs-ui.json");
 const apiProjectPath = resolve("examples/team-docs-api.json");
 const serverPath = resolve("test-apps/team-docs/server.mjs");
+const apiEnv = {
+  ...process.env,
+  TEAM_DOCS_API_ALICE_TOKEN: "teamdocs-alice-token",
+  TEAM_DOCS_API_BOB_TOKEN: "teamdocs-bob-token",
+  TEAM_DOCS_API_CHARLIE_TOKEN: "teamdocs-charlie-token",
+};
+
+async function compare(directory, before, after, expectedExit = 0) {
+  const output = join(directory, "comparison.json");
+  const result = await exec(process.execPath, ["dist/cli.js", "compare", before, after, output])
+    .catch(error => ({ code: error.code, stderr: error.stderr }));
+  expect(result.code ?? 0, result.stderr).toBe(expectedExit);
+  return JSON.parse(await readFile(output, "utf8"));
+}
 
 async function startServer(bugMode) {
   const child = spawn(process.execPath, [serverPath], {
@@ -103,12 +117,6 @@ test("Team Docs UI checks pass healthy app, detect UI regression, and block fail
 test("Team Docs API checks pass healthy app and report the api_leak access", async () => {
   const directory = await mkdtemp(join(tmpdir(), "accesscheck-team-docs-api-"));
   const source = JSON.parse(await readFile(apiProjectPath, "utf8"));
-  const env = {
-    ...process.env,
-    TEAM_DOCS_API_ALICE_TOKEN: "teamdocs-alice-token",
-    TEAM_DOCS_API_BOB_TOKEN: "teamdocs-bob-token",
-    TEAM_DOCS_API_CHARLIE_TOKEN: "teamdocs-charlie-token",
-  };
   let server;
   try {
     for (const variant of [
@@ -123,7 +131,7 @@ test("Team Docs API checks pass healthy app and report the api_leak access", asy
       await writeFile(configPath, JSON.stringify(config));
       let result;
       try {
-        result = await exec(process.execPath, ["dist/cli.js", "run", configPath, reportPath], { env });
+        result = await exec(process.execPath, ["dist/cli.js", "run", configPath, reportPath], { env: apiEnv });
       } catch (error) {
         result = { code: Number(error.code), stdout: error.stdout, stderr: error.stderr };
       }
@@ -141,11 +149,76 @@ test("Team Docs API checks pass healthy app and report the api_leak access", asy
       await once(server.child, "exit");
       server = undefined;
     }
+    const healthy = join(directory, "report-healthy.json");
+    const leaking = join(directory, "report-api_leak.json");
+    const corrected = await compare(directory, leaking, healthy);
+    expect(corrected.entries).toContainEqual(expect.objectContaining({
+      caseId: "bob-denied-mkt-1", before: "FAIL", after: "PASS", change: "fixed",
+    }));
+
+    // Simulate older on-disk reports by removing the new field from real run output.
+    const legacy = join(directory, "legacy.json");
+    const legacyHealthy = join(directory, "legacy-healthy.json");
+    for (const [input, target] of [[leaking, legacy], [healthy, legacyHealthy]]) {
+      const report = JSON.parse(await readFile(input, "utf8"));
+      for (const c of report.cases) delete c.apiDefinitionHash;
+      await writeFile(target, JSON.stringify(report));
+    }
+    for (const later of [healthy, legacyHealthy]) {
+      const comparison = await compare(directory, legacy, later);
+      expect(comparison.summary.fixed).toBe(0);
+      expect(comparison.warnings.join(" ")).toContain("lacks API test definitions");
+    }
   } finally {
     if (server?.child.exitCode === null) {
       server.child.kill();
       await once(server.child, "exit");
     }
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Team Docs API comparison detects definition changes and incomplete verification", async ({}, info) => {
+  const server = await startServer();
+  try {
+    const config = JSON.parse(await readFile(apiProjectPath, "utf8"));
+    config.environment.baseURL = server.origin;
+    config.suite = ["bob-identity"];
+    const scenario = config.scenarios.find(s => s.id === "bob-identity");
+    scenario.description = "Check Bob's account";
+    const role = scenario.expect.json.find(j => j.pointer === "/role");
+    async function run(name, expectedExit, env = apiEnv) {
+      const project = info.outputPath(name + "-project.json");
+      const report = info.outputPath(name + "-report.json");
+      await writeFile(project, JSON.stringify(config));
+      const result = await exec(process.execPath, ["dist/cli.js", "run", project, report], { env })
+        .catch(error => ({ code: error.code, stderr: error.stderr }));
+      expect(result.code ?? 0, result.stderr).toBe(expectedExit);
+      expect(await readFile(report, "utf8")).not.toContain(apiEnv.TEAM_DOCS_API_BOB_TOKEN);
+      return report;
+    }
+
+    role.equals = "admin";
+    const failed = await run("expected-admin", 1);
+    const blocked = await run("missing-token", 2, { ...apiEnv, TEAM_DOCS_API_BOB_TOKEN: "" });
+    const incomplete = await compare(info.outputDir, failed, blocked, 1);
+    expect(incomplete.summary.fixed).toBe(0);
+    expect(incomplete.entries[0]).toMatchObject({
+      before: "FAIL", after: "INCOMPLETE", change: "newly-blocked", lostMismatch: true,
+    });
+
+    role.equals = "member";
+    const passed = await run("expected-member", 0);
+    const changed = await compare(info.outputDir, failed, passed);
+    expect(changed.summary.fixed).toBe(0);
+    expect(changed.entries[0]).toMatchObject({ before: "FAIL", after: "PASS", change: "test-changed" });
+
+    config.requests["identity.read"].path = "/api/me?comparison=changed";
+    const differentRequest = await run("changed-request", 0);
+    const requestComparison = await compare(info.outputDir, passed, differentRequest);
+    expect(requestComparison.entries[0]).toMatchObject({ before: "PASS", after: "PASS", change: "test-changed" });
+  } finally {
+    server.child.kill();
+    await once(server.child, "exit");
   }
 });

@@ -5,6 +5,7 @@ test-results/
 playwright-report/
 .env
 .env.*
+credentials.env
 secrets/
 playwright/.auth/
 auth-state*.json

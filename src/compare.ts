@@ -51,10 +51,17 @@ export function testFingerprint(c: Case) {
   const extra = c as unknown as Record<string, unknown>;
   const { id: _ignored, ...rule } = c.rule;
   const definition = {
-    rule, expectedSubject: c.expectedSubject, fixture: c.fixture, presentation: c.presentation,
+    rule, expectedSubject: c.expectedSubject, fixture: c.fixture,
+    presentation: c.apiDefinitionHash ? undefined : c.presentation,
     screen: extra.screen, assertions: extra.assertions, prerequisites: extra.prerequisites, steps: extra.steps,
+    apiDefinitionHash: c.apiDefinitionHash,
   };
   return createHash("sha256").update(JSON.stringify(canonical(definition))).digest("hex");
+}
+
+function lacksApiDefinition(report: Report, c: Case): boolean {
+  return (report.projectSchemaVersion === 4 || c.mode === "api" || c.api !== undefined) &&
+    !(typeof c.apiDefinitionHash === "string" && /^[a-f0-9]{64}$/u.test(c.apiDefinitionHash));
 }
 
 /** Change of a scenario whose test definition is identical in both runs. */
@@ -73,7 +80,8 @@ export function compareReports(before: Report, after: Report): Comparison {
     const shown = (na ?? nb)!;
     const base = { caseId, account: shown.account, title: shown.title, before: nb?.status, after: na?.status };
     if (!b || !a) return { ...base, change: !b ? "added" : "removed" };
-    if (testFingerprint(b) !== testFingerprint(a)) return { ...base, change: "test-changed" };
+    if (lacksApiDefinition(before, b) || lacksApiDefinition(after, a) || testFingerprint(b) !== testFingerprint(a))
+      return { ...base, change: "test-changed" };
     const change = transition(nb!.status, na!.status);
     return { ...base, change, ...(change === "newly-blocked" && nb!.status === "FAIL" && { lostMismatch: true }) };
   }).sort((x, y) => changeOrder.indexOf(x.change) - changeOrder.indexOf(y.change) || x.caseId.localeCompare(y.caseId));
@@ -147,6 +155,8 @@ export function compatibility(before: Report, after: Report): Compatibility {
     warnings.push("At least one report is a replay of saved evidence, not a live run.");
   for (const [name, report] of [["earlier", before], ["later", after]] as const) {
     if (report.error) warnings.push(`The ${name} run ended with an error, so its coverage may be incomplete.`);
+    if (report.cases.some(c => lacksApiDefinition(report, c)))
+      warnings.push(`The ${name} report lacks API test definitions for some scenarios. Matched scenarios without a definition are reported as test changes.`);
     const ids = report.cases.map(c => normalizeCase(c).caseId);
     if (new Set(ids).size !== ids.length) warnings.push(`The ${name} report repeats a scenario id. Only the last occurrence is compared.`);
   }

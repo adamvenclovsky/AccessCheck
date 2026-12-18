@@ -9,6 +9,7 @@ import { renderHTML } from "./html.js";
 import { executePlan } from "./runner.js";
 import { parseProject, planExecution } from "./project-modes.js";
 import { evaluateApiCase } from "./api/evaluate.js";
+import { apiDefinitionHash } from "./api/plan.js";
 import { unsetTokens } from "./api/runner.js";
 import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
@@ -315,6 +316,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
       const selected = execution.cases.find(c => c.caseId === caseId)!;
       return {caseId, mode:"api", rule, expectedSubject, observation:obs, missing, presentation:selected.presentation,
         api:{account:selected.account, method:selected.request.method, path:selected.request.template, object:selected.object},
+        apiDefinitionHash:apiDefinitionHash(execution.project, selected),
         ...evaluateApiCase(selected, obs?.apiEvidence)};
     }
     return {

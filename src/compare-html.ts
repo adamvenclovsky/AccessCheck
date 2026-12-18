@@ -9,7 +9,7 @@ const meta: Record<Change, { label: string; note: string }> = {
   "newly-blocked": { label: "Newly blocked check",
     note: "Verified before, but not verified in the later run. This is not a fix. A mismatch marked below was not re-verified." },
   "test-changed": { label: "Test changed",
-    note: "The scenario definition differs, so the two results cannot be compared. This says nothing about whether the application was fixed or broken." },
+    note: "The scenario definition differs or could not be verified to match, so the two results cannot be compared. This says nothing about whether the application was fixed or broken." },
   "removed": { label: "Scenario removed",
     note: "Missing from the later report. Nothing was verified, so this is not a fix." },
   "added": { label: "Scenario added",

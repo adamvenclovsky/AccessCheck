@@ -14,6 +14,7 @@ export type Case = ReturnType<typeof evaluate> & {
   missing: string[];
   /** Present on HTTP API checks (project version 4). */
   api?: { account: string; method: string; path: string; object: string };
+  apiDefinitionHash?: string;
 };
 
 /** The JSON report as written by `run` and `replay`. */
