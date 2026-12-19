@@ -175,7 +175,8 @@ export function renderHTML(report: Report) {
 <p>${counts.planned} planned cases across ${counts.accounts} accounts${report.durationMs === undefined ? "" : ` in ${(report.durationMs/1000).toFixed(1)} seconds`}.
 ${counts.passed} passed, ${counts.failed} failed, ${counts.incomplete} incomplete. Cases with incomplete coverage: ${counts.incompleteCoverage}.</p>
 ${report.cases.some(c => c.mode === "observe") ? "<p>UI observations do not test API enforcement or resulting data changes.</p>" : ""}
-${report.cases.some(c => c.mode === "api") ? "<p>API checks verify server responses only. They do not test the UI or resulting data changes.</p>" : ""}
+${report.cases.some(c => c.mode === "api" && !c.api?.mutation) ? "<p>GET-only API checks verify server responses only. They do not test the UI or resulting data changes.</p>" : ""}
+${report.cases.some(c => c.api?.mutation) ? "<p>API mutation checks report the PATCH response, independently read state, and cleanup separately.</p>" : ""}
 <p>Run <code>${escape(report.runId)}</code> · Mode ${escape(report.mode)}</p>
 ${report.error ? "<p>" + escape(report.error) + "</p>" : ""}
 ${overview(report.cases)}

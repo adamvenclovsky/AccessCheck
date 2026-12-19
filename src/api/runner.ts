@@ -3,7 +3,8 @@ import type { Observation } from "../evaluation.js";
 import { getJson, type HttpClientOptions } from "./client.js";
 import type { IdentityEvidence } from "./evidence.js";
 import { inspectIdentity, inspectResponse } from "./inspect.js";
-import type { ApiPlannedCase } from "./plan.js";
+import { apiAccount, type ApiAccount, type ApiPlannedCase } from "./plan.js";
+import { collectMutation, mutationChecks } from "./mutation.js";
 import type { ApiProject } from "./schema.js";
 
 export interface ApiRunDependencies {
@@ -17,7 +18,7 @@ type IdentityCheck = { evidence: IdentityEvidence; token?: string };
 /** Visible ASCII only: anything else cannot travel in an HTTP header unchanged. */
 const headerSafe = /^[\x21-\x7E]+$/u;
 
-export async function verifyApiIdentity(project: ApiProject, c: ApiPlannedCase, signal: AbortSignal,
+export async function verifyApiIdentity(project: ApiProject, c: ApiAccount, signal: AbortSignal,
   dependencies: ApiRunDependencies = {}): Promise<IdentityCheck> {
   const token = (dependencies.credential ?? credentialValue)(c.tokenEnv)?.trim();
   if (!token) return { evidence: { result: "unavailable", problem: "credential_missing" } };
@@ -38,9 +39,9 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
     timeoutMs: project.environment.timeoutMs, fetch: dependencies.fetch };
   const identities = new Map<string, Promise<IdentityCheck>>();
 
-  const identityOf = (c: ApiPlannedCase) => {
-    let check = identities.get(c.account);
-    if (!check) identities.set(c.account, check = verifyApiIdentity(project, c, signal, dependencies));
+  const identityOf = (account: string) => {
+    let check = identities.get(account);
+    if (!check) identities.set(account, check = verifyApiIdentity(project, apiAccount(project,account), signal, dependencies));
     return check;
   };
 
@@ -48,7 +49,17 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
     signal.throwIfAborted();
     const observation: Observation = { caseId: c.caseId, browserSubject: null, apiSubject: null, cleanup: "unnecessary" };
     record(observation);
-    const { evidence: identity, token } = await identityOf(c);
+    if (c.mutation) {
+      observation.apiMutation = mutationChecks(c.mutation);
+      try {
+        await collectMutation(c.mutation,client,observation.apiMutation,identityOf,signal);
+      } finally {
+        const cleanup = observation.apiMutation.find(row => row.layer === "cleanup")?.outcome;
+        observation.cleanup = cleanup === "PASS" ? "ok" : cleanup === "INCONCLUSIVE" ? "failed" : "unnecessary";
+      }
+      continue;
+    }
+    const { evidence: identity, token } = await identityOf(c.account);
     observation.apiEvidence = { identity: { ...identity } };
     if (identity.result !== "verified" || !token) continue;
     signal.throwIfAborted();
@@ -58,7 +69,7 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
 }
 
 /** Token variables that are unset or blank, one entry per variable, so a run can warn before it starts. */
-export function unsetTokens(cases: readonly ApiPlannedCase[], credential: (name: string) => string | undefined = credentialValue) {
+export function unsetTokens(cases: readonly ApiAccount[], credential: (name: string) => string | undefined = credentialValue) {
   const unset = new Map<string, string[]>();
   for (const c of cases)
     if (!credential(c.tokenEnv)?.trim()) unset.set(c.tokenEnv, [...new Set([...(unset.get(c.tokenEnv) ?? []), c.account])]);

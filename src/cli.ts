@@ -10,7 +10,8 @@ import { executePlan } from "./runner.js";
 import { parseProject, planExecution } from "./project-modes.js";
 import { evaluateApiCase } from "./api/evaluate.js";
 import { redactApiCredential } from "./api/inspect.js";
-import { apiDefinitionHash } from "./api/plan.js";
+import { apiAccounts, apiDefinitionHash } from "./api/plan.js";
+import { mutationChecks } from "./api/mutation.js";
 import { unsetTokens } from "./api/runner.js";
 import { apiName, isApiFile, parseApiYaml, selectApiScenarios } from "./api/yaml.js";
 import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
@@ -327,7 +328,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     }
   }
   const unsetApiTokens = execution.mode === "api" && (command === "run" || !apiYaml && command !== "replay")
-    ? await withProjectCredentials(dirname(path),async () => unsetTokens(execution.cases)) : [];
+    ? await withProjectCredentials(dirname(path),async () => unsetTokens(apiAccounts(execution.project,execution.cases))) : [];
   for (const {tokenEnv,accounts} of unsetApiTokens)
     console.error(`Token variable ${tokenEnv} for ${accounts.join(", ")} is not set in the environment or credentials.env. Checks for ${accounts.length === 1 ? "this account" : "these accounts"} will be incomplete.`);
   if (command === "validate" || command === "plan") {
@@ -396,6 +397,8 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     }
   }
   const runId = randomUUID();
+  if (execution.mode === "api" && execution.cases.some(c => c.mutation))
+    console.error("Selected API mutation scenarios create, update and delete temporary test documents.");
   const started = Date.now();
   const evidence = new Map<string, Observation>();
   const printed = new Set<string>();
@@ -469,10 +472,13 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     if (execution.mode === "api") {
       const selected = execution.cases.find(c => c.caseId === caseId)!;
       const reportSubject = redactApiCredential(selected.expectedSubject, credentialValue(selected.tokenEnv)?.trim());
+      const mutationRows = selected.mutation && (obs?.apiMutation ?? mutationChecks(selected.mutation));
       return {caseId, mode:"api", rule, expectedSubject:reportSubject, observation:obs, missing, presentation:selected.presentation,
-        api:{account:selected.account, method:selected.request.method, path:selected.request.template, object:selected.object},
+        api:{account:selected.account, method:selected.request.method, path:selected.request.template, object:selected.object,
+          ...(selected.mutation && {mutation:true})},
         apiDefinitionHash:apiDefinitionHash(execution.project, selected),
-        ...evaluateApiCase({...selected, expectedSubject:reportSubject}, obs?.apiEvidence)};
+        ...(mutationRows ? {checks:mutationRows,...summarizeChecks(mutationRows)} :
+          evaluateApiCase({...selected, expectedSubject:reportSubject}, obs?.apiEvidence))};
     }
     return {
       caseId,
@@ -511,7 +517,12 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
   console.log(`Outcome ${caseOutcome(report)}. Coverage ${complete ? "complete" : "incomplete"}.`);
   console.log("PASS means behavior matched. FAIL means it differed. INCOMPLETE means verification could not finish.");
   if (execution.mode === "observe") console.log("UI observations do not test API enforcement or resulting data changes.");
-  if (execution.mode === "api") console.log("API checks verify server responses only. They do not test the UI or resulting data changes.");
+  if (execution.mode === "api") {
+    if (execution.cases.some(c => !c.mutation))
+      console.log("GET-only API checks verify server responses only. They do not test the UI or resulting data changes.");
+    if (execution.cases.some(c => c.mutation))
+      console.log("API mutation checks report the PATCH response, independently read state, and cleanup separately.");
+  }
   let writeFailed = false;
   console.error("Saving reports...");
   try {

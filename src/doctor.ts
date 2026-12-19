@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 import type { Observation } from "./evaluation.js";
 import { collectUI, isPageFailure, Unavailable } from "./ui-observation.js";
 import { observationPlan, uiProject, type UIProject } from "./ui-project.js";
-import { apiPlan } from "./api/plan.js";
+import { apiAccounts, apiPlan } from "./api/plan.js";
 import { apiProblems } from "./api/evidence.js";
 import { verifyApiIdentity } from "./api/runner.js";
 import type { ApiProject } from "./api/schema.js";
@@ -24,8 +24,8 @@ export type Diagnostic = {
 
 export async function inspectApiProject(project: ApiProject, signal: AbortSignal): Promise<Diagnostic[]> {
   const diagnostics: Diagnostic[] = [];
-  const accounts = new Map(apiPlan(project).map(c => [c.account, c]));
-  for (const [profile, c] of accounts) {
+  for (const c of apiAccounts(project,apiPlan(project))) {
+    const profile = c.account;
     if (signal.aborted) {
       diagnostics.push({level:"blocker",code:"interrupted",message:"API readiness interrupted."});
       break;

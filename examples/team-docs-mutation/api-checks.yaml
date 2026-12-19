@@ -1,0 +1,86 @@
+# This mutation template changes temporary test data. Review the origin,
+# account permissions and cleanup before adding it to a test project.
+environment:
+  id: team-docs-mutation
+  baseURL: http://127.0.0.1:4176
+  timeoutMs: 1500
+identity:
+  path: /api/me
+  pointer: /id
+accounts:
+  alice:
+    expectedIdentity: alice
+    tokenEnv: TEAM_DOCS_API_ALICE_TOKEN
+  bob:
+    expectedIdentity: bob
+    tokenEnv: TEAM_DOCS_API_BOB_TOKEN
+
+# These are reserved for ordinary GET scenarios in a mixed project.
+requests: {}
+scenarios:
+  - id: owner-update
+    kind: mutation
+    description: Bob can update his own temporary document
+    prepare:
+      account: bob
+      method: POST
+      path: /api/documents
+      status: [201]
+      body: { title: Original title }
+      # AccessCheck adds a unique marker here and requires the server to echo it.
+      markerField: marker
+      markerPointer: /document/marker
+      idPointer: /document/id
+    action:
+      account: bob
+      method: PATCH
+      # This typed binding uses only the ID from the confirmed create response.
+      path: /api/documents/{fixtureId}
+      body: { title: Updated title }
+      expect: { access: allow, status: [200] }
+    verify:
+      account: alice # The independent reader must differ from the actor.
+      method: GET
+      path: /api/documents/{fixtureId}
+      status: [200]
+      pointer: /document/title
+      expect: { equals: Updated title }
+    cleanup:
+      account: bob
+      method: DELETE
+      path: /api/documents/{fixtureId}
+      status: [204]
+      timeoutMs: 1000
+
+  - id: forbidden-update
+    kind: mutation
+    description: Bob cannot update Alice's temporary document
+    prepare:
+      account: alice
+      method: POST
+      path: /api/documents
+      status: [201]
+      body: { title: Original title }
+      markerField: marker
+      markerPointer: /document/marker
+      idPointer: /document/id
+    action:
+      account: bob
+      method: PATCH
+      path: /api/documents/{fixtureId}
+      body: { title: Updated title }
+      expect: { access: deny, status: [403] }
+    verify:
+      account: alice
+      method: GET
+      path: /api/documents/{fixtureId}
+      status: [200]
+      pointer: /document/title
+      expect: { unchanged: true }
+    cleanup:
+      account: alice
+      method: DELETE
+      path: /api/documents/{fixtureId}
+      status: [204]
+      timeoutMs: 1000
+suite: [owner-update, forbidden-update]

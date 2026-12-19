@@ -109,7 +109,7 @@ export async function runProject(folder: string, components: readonly Component[
     await save(join(output, "project.json"), summary, true);
     await saveText(join(output, "project.html"), page("AccessCheck project run", `<h1>AccessCheck project run</h1>
       <p>${caseOutcome(summary)} · ${complete ? "Complete coverage" : "Incomplete coverage"}</p><ul>${rows}</ul>
-      <p>UI checks observe controls. API checks evaluate GET responses. Each component provides independent evidence. Resulting data changes are outside this run.</p>`), true);
+      <p>UI checks observe controls. API reports distinguish response-only checks from mutation checks with independent state evidence. Each component provides independent evidence.</p>`), true);
     console.log("Project summary saved to " + join(output, "project.html"));
   } catch {
     console.error("Could not save project summary in " + output + ".");

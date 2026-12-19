@@ -18,7 +18,7 @@ The [first-check walkthrough](docs/first-ui-permission-check.md) covers a fictio
 
 The [manual acceptance walkthrough](docs/manual-acceptance.md) uses the same fictional app to exercise page readiness, report outcomes, and recovery.
 
-API checks use GET requests to verify which accounts can read which data. Set them up in `api-checks.yaml`. See [API permission checks](docs/api-checks.md) for engine details and the direct JSON format.
+Configure API checks in `api-checks.yaml`. Use GET scenarios for read permissions or the [mutation lifecycle](docs/api-mutation-milestone.md) for a disposable document update with independent state verification and cleanup. See [API permission checks](docs/api-checks.md) for the read engine and direct JSON format.
 
 [Team Docs](test-apps/team-docs/) is the shared fictional UI and API integration target, with ready-to-run [UI](examples/team-docs-ui.json) and [API](examples/team-docs-api.json) projects.
 
@@ -72,7 +72,7 @@ It exits 0 when nothing got worse, 1 on a new mismatch or a newly blocked check,
 
 The TypeScript CLI validates the project and builds a plan from the selected suite. In observation mode the runner opens isolated Playwright contexts using the configured profiles. It verifies the prepared address, identity, readiness, and required workspace, object and preconditions before recording permission evidence. Session paths resolve relative to the project file. Explicit report paths resolve from the calling directory.
 
-Version 4 sends bearer-authenticated `GET` requests without a browser. It verifies each account's API identity before that account's requests and compares the HTTP status and selected JSON values. Server errors, rejected tokens and unexpected responses make a check inconclusive. They are never treated as a correct denial.
+Direct version 4 JSON projects send bearer-authenticated `GET` requests without a browser. API YAML adds the disposable document lifecycle. Both verify API identities before testing permissions. Server errors, rejected tokens, and unexpected responses can leave verification incomplete.
 
 Versions 1 and 2 use execution adapters for the managed or standalone demo. The adapters verify independent browser and API subjects, isolate fixtures by channel, observe initial and resulting state, and attempt cleanup. Version 1 supports title expectations. Version 2 compares named scalar fields with exact equality. Missing evidence makes a check inconclusive. The evaluator preserves a demonstrated contradiction even when other evidence is missing. Reports are written through temporary sibling files, JSON before HTML.
 

@@ -77,4 +77,4 @@ On Windows with Node.js 22.21.0 and Playwright Chromium 159.0.8154.6, build and 
 
 ## Scope and limitations
 
-The manifest selects two independent definitions. Reports have no cross-layer scenario matching or project-level historical comparison. UI evidence covers observable controls and API evidence covers GET responses. API mutations, request bodies, fixture creation, state verification and cleanup belong to a future milestone. The current CI setup uses the CLI and environment variables. A legacy UI-only folder retains its interactive save-and-exit behavior when leaving setup before running checks.
+The manifest selects two independent definitions. Reports have no cross-layer scenario matching or project-level historical comparison. UI evidence covers observable controls. The original API milestone covered GET responses. The [mutation milestone](api-mutation-milestone.md) adds one disposable update lifecycle with independent state verification and cleanup. The current CI setup uses the CLI and environment variables. A legacy UI-only folder retains its interactive save-and-exit behavior when leaving setup before running checks.

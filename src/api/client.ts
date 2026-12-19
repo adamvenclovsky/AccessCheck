@@ -51,19 +51,31 @@ async function readJson(response: Response): Promise<NonNullable<Extract<HttpRes
  * from the network stack, header or body is returned. Cancellation of `signal` is rethrown.
  */
 export async function getJson(options: HttpClientOptions, path: string, token: string, signal: AbortSignal): Promise<HttpResult> {
+  return requestJson(options,path,token,signal,{method:"GET"});
+}
+
+export async function requestJson(options: HttpClientOptions, path: string, token: string, signal: AbortSignal,
+  request: { method:"GET" | "DELETE" } | { method:"POST" | "PATCH"; body:Json }): Promise<HttpResult> {
+  signal.throwIfAborted();
   const url = new URL(path, options.baseURL);
   if (url.origin !== options.baseURL) throw Error("Refusing a request outside the configured origin");
   const timeout = AbortSignal.timeout(options.timeoutMs);
   try {
     const response = await (options.fetch ?? fetch)(url, {
-      method: "GET",
+      method: request.method,
       redirect: "manual",
-      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+      headers: { Authorization: "Bearer " + token, Accept: "application/json",
+        ...("body" in request && {"Content-Type":"application/json"}) },
+      ...("body" in request && {body:JSON.stringify(request.body)}),
       signal: AbortSignal.any([signal, timeout]),
     });
     if (response.status < 200 || response.status >= 300) {
       await response.body?.cancel().catch(() => undefined);
       return { kind: "response", status: response.status };
+    }
+    if (request.method === "DELETE" || request.method === "PATCH") {
+      await response.body?.cancel().catch(() => undefined);
+      return { kind:"response", status:response.status };
     }
     const body = await readJson(response).catch(() => {
       signal.throwIfAborted();

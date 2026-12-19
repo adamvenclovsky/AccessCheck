@@ -2,6 +2,7 @@ import { z } from "zod";
 import { id } from "../core.js";
 import { validOrigin, validUIPath } from "../ui-project.js";
 import { isPointer } from "./json-pointer.js";
+import { mutationPhases, mutationScenario } from "./mutation-schema.js";
 
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u, "Expected an environment variable name");
 const paramName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u, "Expected a path parameter name");
@@ -60,7 +61,10 @@ export const apiShape = z.strictObject({
   scenarios: z.array(scenario).min(1),
   suite: z.array(id).min(1),
 });
-export type ApiProject = z.infer<typeof apiShape>;
+const lifecycleShape = apiShape.extend({
+  scenarios: z.array(z.discriminatedUnion("kind",[mutationScenario,scenario.extend({kind:z.undefined().optional()})])).min(1),
+});
+export type ApiProject = z.infer<typeof lifecycleShape>;
 export type ApiScenario = ApiProject["scenarios"][number];
 
 /** Names of the {placeholders} in a path template, in order of appearance. */
@@ -81,7 +85,7 @@ export function hasDotSegment(path: string) {
   return path.split(/[?]/u)[0]!.split("/").some(segment => /^(?:\.|%2e){1,2}$/iu.test(segment));
 }
 
-export const apiProject = apiShape.superRefine((project, ctx) => {
+function validateApiProject(project: ApiProject, ctx: z.RefinementCtx) {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
   const base = project.environment.baseURL;
   if (!validOrigin(base)) issue(["environment", "baseURL"], "Expected an HTTPS origin or HTTP loopback origin");
@@ -105,6 +109,18 @@ export const apiProject = apiShape.superRefine((project, ctx) => {
     const path = ["scenarios", i];
     if (scenarioIds.has(s.id)) issue([...path, "id"], "Duplicate ID");
     scenarioIds.add(s.id);
+    if (s.kind === "mutation") {
+      for (const phase of mutationPhases) {
+        const step = s[phase];
+        if (!Object.hasOwn(project.accounts, step.account)) issue([...path,phase,"account"], "Unknown account");
+        if (!sameOrigin(step.path) || hasDotSegment(step.path))
+          issue([...path,phase,"path"], "Expected a same-origin path without dot segments");
+      }
+      const reader = project.accounts[s.verify.account], actor = project.accounts[s.action.account];
+      if (reader && actor && (reader.expectedIdentity === actor.expectedIdentity || reader.tokenEnv === actor.tokenEnv))
+        issue([...path,"verify","account"], "The reader must use a distinct identity and token variable");
+      return;
+    }
     if (!Object.hasOwn(project.accounts, s.account)) issue([...path, "account"], "Unknown account");
     const request = Object.hasOwn(project.requests, s.request) ? project.requests[s.request] : undefined;
     if (!request) return issue([...path, "request"], "Unknown request");
@@ -125,4 +141,10 @@ export const apiProject = apiShape.superRefine((project, ctx) => {
     if (selected.has(key)) issue(["suite", i], "Duplicate scenario selection");
     selected.add(key);
   });
+}
+
+export const apiProject = apiShape.superRefine(validateApiProject);
+export const apiYamlShape = lifecycleShape.omit({ schemaVersion: true }).extend({
+  environment: apiShape.shape.environment.omit({ target: true }),
 });
+export const apiLifecycleProject = lifecycleShape.superRefine(validateApiProject);

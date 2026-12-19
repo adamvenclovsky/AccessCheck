@@ -13,7 +13,7 @@ export type Case = ReturnType<typeof evaluate> & {
   observation?: Observation;
   missing: string[];
   /** Present on HTTP API checks (project version 4). */
-  api?: { account: string; method: string; path: string; object: string };
+  api?: { account: string; method: string; path: string; object: string; mutation?: boolean };
   apiDefinitionHash?: string;
 };
 

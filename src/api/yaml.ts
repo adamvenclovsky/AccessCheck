@@ -1,22 +1,17 @@
 import { basename } from "node:path";
-import { z } from "zod";
 import { configurationIssues, parseYaml } from "../project-yaml.js";
-import { apiProject, apiShape, type ApiProject } from "./schema.js";
+import { apiLifecycleProject, apiYamlShape, type ApiProject } from "./schema.js";
 
 export const apiName = "api-checks.yaml";
 export const isApiFile = (path: string) => basename(path).toLowerCase() === apiName;
-
-const yamlShape = apiShape.omit({ schemaVersion: true }).extend({
-  environment: apiShape.shape.environment.omit({ target: true }),
-});
 
 export function parseApiYaml(raw: string): ApiProject {
   const input = parseYaml(raw, apiName);
   if (raw.includes("REPLACE_ME"))
     throw Error(`${apiName}: replace the REPLACE_ME template values, then validate again.`);
-  const yaml = yamlShape.safeParse(input);
+  const yaml = apiYamlShape.safeParse(input);
   if (!yaml.success) throw Error(`${apiName}:\n${configurationIssues(yaml.error)}`);
-  const result = apiProject.safeParse({
+  const result = apiLifecycleProject.safeParse({
     ...yaml.data, schemaVersion: 4, environment: { ...yaml.data.environment, target: "http-api" },
   });
   if (!result.success) throw Error(`${apiName}:\n${configurationIssues(result.error)}`);

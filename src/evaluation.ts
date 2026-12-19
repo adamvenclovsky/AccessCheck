@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { UIResult } from "./ui-observation.js";
 import type { ApiEvidence } from "./api/evidence.js";
+import type { ApiCheckRow } from "./api/evaluate.js";
 import { check, id, stateFields, type Rule, type Check } from "./core.js";
 
 const problems = z.enum(["Could not open browser session","Browser identity endpoint unavailable","API identity endpoint unavailable",
@@ -28,7 +29,7 @@ export const observation = z.strictObject({
   cleanup: z.enum(["ok", "failed", "unnecessary"]),
 });
 export type Observation = z.infer<typeof observation> & { uiChecks?: UIResult[]; interruptions?:{at:string;profile:string;code:string;restarted:boolean}[];
-  apiEvidence?: ApiEvidence };
+  apiEvidence?: ApiEvidence; apiMutation?: ApiCheckRow[] };
 export type Outcome =
   "PASS" | "FAIL" | "INCONCLUSIVE" | "NOT_RUN" | "NOT_APPLICABLE";
 type Result = {

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -17,8 +17,8 @@ const initialDocs = [
   { id: 'doc-mkt-2', title: 'Launch checklist', workspace: 'Marketing', owner: 'bob', status: 'Ready' },
   { id: 'doc-eng-1', title: 'Deployment guide', workspace: 'Engineering', owner: 'charlie', status: 'Ready' },
 ];
-let docs, sessions;
-function reset() { docs = structuredClone(initialDocs); sessions = new Map(); }
+let docs, sessions, mutationAttempts;
+function reset() { docs = structuredClone(initialDocs); sessions = new Map(); mutationAttempts = new Set(); }
 reset();
 const json = (res, status, value) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
 const userFor = req => {
@@ -31,6 +31,17 @@ const canRead = (name, doc) => name && users[name].workspace === doc.workspace;
 const canReadApi = (name, doc) => (canRead(name, doc) && (users[name].role === 'admin' || doc.owner === name))
   || (bugMode === 'api_leak' && name === 'bob' && doc.id === 'doc-mkt-1');
 const canEdit = (name, doc) => name && (users[name].role === 'admin' && users[name].workspace === doc.workspace || doc.owner === name);
+async function documentBody(req) {
+  let raw = '';
+  try {
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 4096) return;
+    }
+    return JSON.parse(raw);
+  } catch { return undefined; }
+}
+const validTitle = value => typeof value === 'string' && /^[a-zA-Z0-9 _-]{1,120}$/.test(value);
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const name = userFor(req);
@@ -61,10 +72,49 @@ const server = createServer(async (req, res) => {
     const user = users[name];
     if (req.method === 'GET' && url.pathname === '/api/me') return json(res, 200, { id: name, role: user.role, workspace: user.workspace, verified: user.verified });
     if (req.method === 'GET' && url.pathname === '/api/documents') return json(res, 200, { documents: docs.filter(d => canReadApi(name, d)) });
+    if (req.method === 'POST' && url.pathname === '/api/documents') {
+      if (bugMode === 'mutation_prepare_failure') return json(res, 503, { error: 'Creation unavailable' });
+      const body = await documentBody(req);
+      if (!validTitle(body?.title) || typeof body.marker !== 'string' || !/^accesscheck-[a-f0-9-]{36}$/.test(body.marker))
+        return json(res, 400, { error: 'Expected a title and disposable fixture marker' });
+      const doc = { id: 'temporary-' + randomUUID(), title: body.title, workspace:user.workspace, owner:name, status:'Ready', marker:body.marker };
+      docs.push(doc);
+      if (bugMode === 'mutation_hold_create') return;
+      if (bugMode === 'mutation_conflicting_id') return json(res,201,{document:{...doc,id:'doc-mkt-1'}});
+      return json(res, 201, { document:doc });
+    }
     const match = /^\/api\/documents\/([^/]+)$/.exec(url.pathname);
-    if (req.method === 'GET' && match) {
+    if (match) {
       const doc = docs.find(d => d.id === match[1]);
-      return !doc ? json(res, 404, { error: 'Document not found' }) : canReadApi(name, doc) ? json(res, 200, { document: doc }) : json(res, 403, { error: 'Document access denied' });
+      if (!doc) return json(res, 404, { error: 'Document not found' });
+      if (req.method === 'GET') {
+        if (doc.marker && (bugMode === 'mutation_initial_failure' ||
+            bugMode === 'mutation_verify_failure' && mutationAttempts.has(doc.id)))
+          return json(res, 503, { error: 'Fixture read unavailable' });
+        return canReadApi(name,doc) ? json(res,200,{document:doc}) : json(res,403,{error:'Document access denied'});
+      }
+      if (doc.marker && req.method === 'PATCH') {
+        const body = await documentBody(req);
+        if (!validTitle(body?.title)) return json(res,400,{error:'Expected a title'});
+        mutationAttempts.add(doc.id);
+        if (bugMode === 'mutation_hold_action') { console.log('Team Docs fixture PATCH pending'); return; }
+        const allowed = canEdit(name,doc);
+        if (allowed || bugMode === 'mutation_unauthorized' || bugMode === 'mutation_reject_mutates' ||
+            bugMode === 'mutation_reject_mutates_cleanup_failure' ||
+            bugMode === 'mutation_verify_failure')
+          doc.title = bugMode === 'mutation_wrong_state' ? 'Wrong resulting title' : body.title;
+        if (allowed || bugMode === 'mutation_unauthorized' || bugMode === 'mutation_verify_failure')
+          return json(res,200,{document:doc});
+        return json(res,403,{error:'Document update denied'});
+      }
+      if (doc.marker && req.method === 'DELETE' && doc.owner === name) {
+        if (bugMode === 'mutation_cleanup_failure' || bugMode === 'mutation_reject_mutates_cleanup_failure')
+          return json(res,503,{error:'Cleanup unavailable'});
+        if (bugMode === 'mutation_hold_cleanup') { console.log('Team Docs fixture DELETE pending'); return; }
+        docs = docs.filter(d => d !== doc);
+        mutationAttempts.delete(doc.id);
+        res.writeHead(204); return res.end();
+      }
     }
     return json(res, 404, { error: 'Not found' });
   }

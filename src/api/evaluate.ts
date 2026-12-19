@@ -3,7 +3,7 @@ import { apiProblems, type ApiEvidence, type ApiProblem, type AssertionEvidence,
 import type { ApiPlannedCase } from "./plan.js";
 
 export interface ApiCheckRow {
-  layer: "identity" | "api";
+  layer: "identity" | "api" | "preparation" | "state" | "cleanup";
   /** Which part of the API case the row verifies: identity, access or one JSON expectation. */
   aspect: string;
   outcome: Outcome;

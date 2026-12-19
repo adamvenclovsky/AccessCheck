@@ -72,13 +72,14 @@ export async function onboardProject(prompts: Prompts, selectedFolder: string | 
       prompts.show("Project " + folder + "\nEnabled files " + components.map(c => componentFiles[c]).join(", "));
       const action = await prompts.choose("project.action", "Edit the YAML files in your editor and save before reloading.", [
         "validate", ...(components.includes("ui") ? ["map-ui"] : []),
-        ...(components.includes("api") ? ["trial"] : ["add-api"]),
+        ...(components.includes("api") ? ["trial","mutation-template"] : ["add-api"]),
         "credentials", "doctor", "run", "finish",
       ], "finish", false, {
         validate: "Reload and validate configurations offline",
         "map-ui": "Open UI mapping setup",
         "add-api": "Add API checks",
         trial: "Trial run selected API scenario IDs",
+        "mutation-template": "Save a commented API mutation template",
         credentials: "Prepare or reload credentials.env",
         doctor: "Verify live readiness",
         run: "Run enabled checks",
@@ -93,6 +94,14 @@ export async function onboardProject(prompts: Prompts, selectedFolder: string | 
           prompts.show("Edit api-checks.yaml, then reload and validate it.");
         } else if (action === "credentials") await prepareProjectCredentials(folder, components, message => prompts.show(message));
         else if (action === "map-ui") await actions.setupUI(folder);
+        else if (action === "mutation-template") {
+          const path = join(folder,"api-mutation-template.yaml");
+          if (!(await fileExists(path))) {
+            const template = await readFile(new URL("../examples/team-docs-mutation/api-checks.yaml",import.meta.url),"utf8");
+            await saveText(path,template,true);
+          }
+          prompts.show("Review "+path+" and copy the settings and scenarios you need into api-checks.yaml. Mutation scenarios change test data.");
+        }
         else if (action === "trial") {
           const api = parseApiYaml(await readFile(join(folder, apiName), "utf8"));
           prompts.show("API scenarios " + api.scenarios.map(s => s.id).join(", "));
