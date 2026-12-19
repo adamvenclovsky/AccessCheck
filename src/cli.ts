@@ -1,25 +1,28 @@
 import { caseBinding, intentName, intentProject, intentProfile, intentSummary, isIntentFile, mappingName, mappingReady, readIntent, readMappings } from "./intent.js";
 import type { LiveSessions } from "./live-sessions.js";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { caseOutcome, evaluate, observation, summarizeCases, summarizeChecks, type Observation } from "./evaluation.js";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { renderHTML } from "./html.js";
 import { executePlan } from "./runner.js";
 import { parseProject, planExecution } from "./project-modes.js";
 import { evaluateApiCase } from "./api/evaluate.js";
 import { apiDefinitionHash } from "./api/plan.js";
 import { unsetTokens } from "./api/runner.js";
+import { apiName, isApiFile, parseApiYaml, selectApiScenarios } from "./api/yaml.js";
 import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
 import { save, saveText } from "./reporting.js";
-import { doctor, readinessOutput } from "./doctor.js";
+import { doctor, inspectApiProject, inspectProject, readinessOutput, type Diagnostic } from "./doctor.js";
 import { onboard, recoverIntentLogin } from "./onboard.js";
 import { missingLoginMapping, unavailableLoginCredentials } from "./form-login.js";
 import { Back, Cancelled, Prompts, terminalIO, type TerminalSession } from "./onboard-input.js";
 import { withProjectCredentials } from "./credentials.js";
 import { projectInput, projectOverview, reportPaths, unquotePath } from "./project-workflow.js";
 import { compareCommand, compareUsage } from "./compare-command.js";
+import { onboardProject, prepareProjectCredentials } from "./project-onboard.js";
+import { componentFiles, fileExists, folderComponents, manifestName, runProject, type Component } from "./unified-project.js";
 
 async function cancellable<T>(action:(signal:AbortSignal)=>Promise<T>) {
   const abort = new AbortController();
@@ -69,30 +72,152 @@ async function main(args:string[], onboardingSignal?:AbortSignal,live?:LiveSessi
     const paths = args.slice(1).filter(arg => arg !== "--rules");
     if (paths.length > 1 || paths[0]?.startsWith("--")) throw Error("Usage: npm.cmd run ac -- onboard [FOLDER] [--rules]");
     if (!interactive()) throw Error("Setup needs an interactive terminal. Run npm.cmd run ac directly in PowerShell or a terminal.");
-    return withTerminal(menuTerminal,terminal =>
-      onboard(terminal.io,terminal.signal,(path,json,html,sessions) =>
-        main(["run",path,json,"--html",html],terminal.signal,sessions,terminal),undefined,!rules,!rules,paths[0]));
+    return withTerminal(menuTerminal,terminal => {
+      const setup = (folder?: string) => onboard(terminal.io,terminal.signal,(path,json,html,sessions) =>
+        main(rules ? ["run",path,json,"--html",html] : ["run",dirname(path)],
+          terminal.signal,sessions,terminal),undefined,!rules,!rules,folder);
+      if (rules) return setup(paths[0]);
+      return onboardProject(new Prompts(terminal.io,terminal.signal),paths[0],{
+        setupUI: setup,
+        command: args => main(args,terminal.signal,undefined,terminal),
+        trial: (folder,ids) => {
+          const output = reportPaths(folder);
+          return main(["run",join(folder,apiName),output.json,"--html",output.html,
+            ...ids.flatMap(id => ["--api-scenario",id])],terminal.signal,undefined,terminal);
+        },
+      });
+    });
   }
-  const [command,input,...options] = args;
+  const [command,input] = args;
+  const options = args.slice(2);
+  const scenarios: string[] = [];
+  if (command === "run" || command === "plan") {
+    for (let i = 0; i < options.length;) {
+      if (options[i] !== "--api-scenario") { i++; continue; }
+      const id = options[i+1];
+      if (!id || id.startsWith("--")) throw Error("Supply a scenario ID after --api-scenario.");
+      scenarios.push(id);
+      options.splice(i,2);
+    }
+    args = [command,input!,...options];
+  }
+  if (input && ["validate","plan","doctor","run","credentials"].includes(command ?? "")) {
+    const folder = resolve(unquotePath(input));
+    const info = await stat(folder).catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    });
+    const hasManifest = info?.isDirectory() && await fileExists(join(folder,manifestName));
+    const legacyCommand = !hasManifest && (command === "doctor" ||
+      command === "run" && options.some(arg => !arg.startsWith("--")));
+    if (info?.isDirectory() && !legacyCommand) {
+      const action = async (signal: AbortSignal) => {
+        try { return await projectCommand(command!,folder,options,scenarios,signal,menuTerminal,live); }
+        catch (error) {
+          if (command === "doctor" && options.includes("--json"))
+            return readinessOutput([{level:"blocker",code:"invalid_configuration",
+              message:error instanceof Error ? error.message : "Could not load the project."}],true,"project-readiness");
+          throw error;
+        }
+      };
+      return onboardingSignal || menuTerminal ? action(onboardingSignal ?? menuTerminal!.signal) : cancellable(action);
+    }
+  }
   if (input && (command === "run" || command === "doctor")) {
     try {
       const {path,folder,directory} = await projectInput(input);
       const defaultReports = command === "run" && directory && options.every(arg => arg === "--non-interactive");
       const output = defaultReports ? reportPaths(folder) : undefined;
       const runArgs = [command,path,...(output ? [output.json,"--html",output.html] : []),...options];
-      const action = () => execute(runArgs,onboardingSignal,live,defaultReports,menuTerminal);
+      const action = () => execute(runArgs,onboardingSignal,live,defaultReports,menuTerminal,scenarios);
       return await (live ? action() : withProjectCredentials(folder,action));
     } catch (error) {
       if (command === "doctor" && options.includes("--json"))
         return readinessOutput([{level:"blocker",code:"invalid_configuration",
-          message:error instanceof Error ? error.message : "Could not load the project."}],true);
+          message:error instanceof Error ? error.message : "Could not load the project."}],true,
+          isApiFile(input) ? "api-readiness" : "ui-readiness");
       throw error;
     }
   }
-  return execute(args,onboardingSignal,live,false,menuTerminal);
+  return execute(args,onboardingSignal,live,false,menuTerminal,scenarios);
 }
 
-async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSessions,createReports = false,menuTerminal?:TerminalSession):Promise<number> {
+async function projectCommand(command: string, folder: string, options: string[], scenarios: string[],
+  signal: AbortSignal, terminal?: TerminalSession, live?: LiveSessions) {
+  const allowed = command === "doctor" ? ["--json","--non-interactive"] : command === "run" ? ["--non-interactive"] : [];
+  if (options.some(option => !allowed.includes(option))) throw Error(`Invalid options for ${command} FOLDER. Use --help.`);
+  const components = await folderComponents(folder);
+  if (scenarios.length && !components.includes("api")) throw Error("This project has no enabled API component.");
+  if (command === "credentials") return prepareProjectCredentials(folder,components,console.log);
+  if (command === "run") {
+    const stop = new AbortController();
+    const runSignal = AbortSignal.any([signal,stop.signal]);
+    const legacy = !(await fileExists(join(folder,manifestName)));
+    let returnToMenu = false;
+    const status = await runProject(folder,components,runSignal,async (component,input,json,html) => {
+      try {
+        return await withProjectCredentials(folder,() =>
+          execute(["run",input,json,"--html",html,...options],runSignal,component === "ui" ? live : undefined,
+            true,terminal,component === "api" ? scenarios : [],setupExit => stop.abort(setupExit && legacy ? "legacy-setup-exit" : undefined)));
+      } catch (error) {
+        if (!(error instanceof ReturnToMenu)) throw error;
+        returnToMenu = true;
+        stop.abort();
+        return 2;
+      }
+    },showError,legacy);
+    if (returnToMenu) throw new ReturnToMenu();
+    return status;
+  }
+  if (command === "doctor") {
+    const results: { component: Component; ready: boolean; diagnostics: Diagnostic[] }[] = [];
+    for (const component of components) {
+      let diagnostics: Diagnostic[];
+      const path = join(folder,componentFiles[component]);
+      try {
+        signal.throwIfAborted();
+        if (!(await fileExists(path))) throw Error(`Missing ${componentFiles[component]}. Restore it or run onboarding.`);
+        diagnostics = await withProjectCredentials(folder,async () => {
+          if (component === "api") return inspectApiProject(parseApiYaml(await readFile(path,"utf8")),signal);
+          const intent = await readIntent(path);
+          const {mappings} = await readMappings(path);
+          projectOverview(path,intent,mappings,console.error,"Readiness checks only. Run checks to save permission reports.");
+          return inspectProject(intentProject(intent,mappings),path,signal,undefined,
+            options.includes("--non-interactive"),console.error,terminal);
+        });
+      } catch (error) {
+        if (error instanceof Cancelled || error instanceof Back) throw error;
+        diagnostics = [{ level:"blocker",code:signal.aborted ? "interrupted" : "invalid_configuration",
+          message:signal.aborted ? "Readiness interrupted." : error instanceof Error ? error.message : "Could not check readiness." }];
+      }
+      results.push({component,ready:!diagnostics.some(d => d.level === "blocker"),diagnostics});
+    }
+    const ready = !signal.aborted && results.every(result => result.ready);
+    if (options.includes("--json"))
+      console.log(JSON.stringify({schemaVersion:1,kind:"project-readiness",ready,components:results},null,2));
+    else for (const result of results) {
+      console.log(result.component.toUpperCase()+" readiness. Permission results require a run.");
+      readinessOutput(result.diagnostics,false);
+    }
+    return ready ? 0 : 2;
+  }
+  let blocked = false;
+  for (const component of components) {
+    if (signal.aborted) return 2;
+    console.error(`${component.toUpperCase()} ${command} (${componentFiles[component]})`);
+    try {
+      const code = await execute([command,join(folder,componentFiles[component])],signal,undefined,false,terminal,
+        component === "api" ? scenarios : []);
+      blocked ||= code !== 0;
+    } catch (error) {
+      showError(error);
+      blocked = true;
+    }
+  }
+  return blocked ? 2 : 0;
+}
+
+async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSessions,createReports = false,
+  menuTerminal?:TerminalSession,apiScenarios: readonly string[] = [],cancelRun?:(setupExit?: boolean)=>void):Promise<number> {
   const originalArgs = [...args];
   const nonInteractive = ["run","doctor"].includes(args[0] ?? "") && args.slice(1).includes("--non-interactive");
   if (nonInteractive) args = args.filter(arg => arg !== "--non-interactive");
@@ -100,6 +225,11 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     const [,path,option] = args;
     if (!path || args.length > 3 || (option !== undefined && option !== "--json"))
       throw Error("Usage: node dist/cli.js doctor PROJECT [--json] [--non-interactive]");
+    if (isApiFile(path)) {
+      const action = async (signal: AbortSignal) =>
+        readinessOutput(await inspectApiProject(parseApiYaml(await readFile(path,"utf8")),signal), option === "--json","api-readiness");
+      return onboardingSignal || menuTerminal ? action(onboardingSignal ?? menuTerminal!.signal) : cancellable(action);
+    }
     if (menuTerminal) return doctor(path,option === "--json",menuTerminal.signal,nonInteractive,menuTerminal);
     return cancellable(signal => doctor(path,option === "--json",signal,nonInteractive));
   }
@@ -115,7 +245,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
   const path = input && unquotePath(input);
   if (!command || command === "--help") {
     console.log(
-      "npm.cmd run ac                          Open the interactive menu\nnpm.cmd run ac -- onboard [FOLDER]       Set up or update a project\nnpm.cmd run ac -- run FOLDER [--non-interactive]\nnpm.cmd run ac -- doctor FOLDER [--json] [--non-interactive]\n\nAdvanced commands with node dist/cli.js\n  validate PROJECT | plan PROJECT\n  run PROJECT REPORT [--html FILE] [--non-interactive]\n  replay PROJECT EVIDENCE REPORT [--html FILE]\n" + compareUsage,
+      "npm.cmd run ac                          Open the interactive menu\nnpm.cmd run ac -- onboard [FOLDER]       Set up or update a project\n\nCommands with node dist/cli.js\n  validate FOLDER | plan FOLDER\n  credentials FOLDER\n  doctor FOLDER [--json] [--non-interactive]\n  run FOLDER [--non-interactive] [--api-scenario ID]\n\nDirect configuration commands\n  validate PROJECT | plan PROJECT\n  run PROJECT REPORT [--html FILE] [--non-interactive] [--api-scenario ID]\n  replay PROJECT EVIDENCE REPORT [--html FILE]\n" + compareUsage,
     );
     return 0;
   }
@@ -130,7 +260,9 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
         : arg)
   )
     throw Error("Invalid arguments. Use --help.");
-  const yaml = isIntentFile(path);
+  const apiYaml = isApiFile(path);
+  const yaml = !apiYaml && isIntentFile(path);
+  if (apiScenarios.length && yaml) throw Error("--api-scenario requires an API configuration.");
   if (yaml && (command === "validate" || command === "plan")) {
     const intent = await readIntent(path);
     if (command === "validate") {
@@ -152,19 +284,22 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     return intent.checks.some(c => caseBinding(intent,mappings,c)?.blocked || !mappingReady(intent,mappings,c) || needsLoginMapping(c.account)) ? 2 : 0;
   }
   const reportArguments = command === "run" ? [arg,html] : command === "replay" ? [extra,html] : [];
-  if (reportArguments.some(output => output && [resolve(path),resolve(dirname(path),mappingName),resolve(dirname(path),"credentials.env")]
+  if (reportArguments.some(output => output && [resolve(path), ...[mappingName,intentName,apiName,manifestName,"credentials.env"]
+      .map(name => resolve(dirname(path),name))]
       .some(input => input.toLowerCase() === resolve(output).toLowerCase())))
     throw Error("Choose report paths separate from YAML intent, UI mappings and credentials.");
   if (command === "run") console.error("Loading project. Checking configuration and credential availability...");
   const raw = await readFile(path, "utf8");
-  const parsed = yaml ? undefined : JSON.parse(raw);
+  const parsed = yaml || apiYaml ? undefined : JSON.parse(raw);
   const intent = yaml ? await readIntent(path) : undefined;
   const mappings = intent ? (await readMappings(path)).mappings : undefined;
   if (intent && mappings)
     projectOverview(path,intent,mappings,console.error,
       createReports || onboardingSignal ? "JSON and HTML in the project's results folder." :
         [arg,html].filter(Boolean).map(file => basename(file!)).join(" and "));
-  const config = intent && mappings ? intentProject(intent,mappings) : parseProject(parsed);
+  const project = apiYaml ? parseApiYaml(raw) : intent && mappings ? intentProject(intent,mappings) : parseProject(parsed);
+  if (apiScenarios.length && project.schemaVersion !== 4) throw Error("--api-scenario requires an API configuration.");
+  const config = project.schemaVersion === 4 ? selectApiScenarios(project,apiScenarios) : project;
   const {execution,adapterVersion} = planExecution(config,path);
   if (command === "replay" && execution.mode !== "execute")
     throw Error("Version "+config.schemaVersion+" supports validate, plan and run");
@@ -190,13 +325,17 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
       }
     }
   }
-  const unsetApiTokens = execution.mode === "api" && command !== "replay"
+  const unsetApiTokens = execution.mode === "api" && (command === "run" || !apiYaml && command !== "replay")
     ? await withProjectCredentials(dirname(path),async () => unsetTokens(execution.cases)) : [];
   for (const {tokenEnv,accounts} of unsetApiTokens)
     console.error(`Token variable ${tokenEnv} for ${accounts.join(", ")} is not set in the environment or credentials.env. Checks for ${accounts.length === 1 ? "this account" : "these accounts"} will be incomplete.`);
   if (command === "validate" || command === "plan") {
+    if (apiYaml && command === "validate" && execution.mode === "api") {
+      console.log(`Valid API YAML. ${planned.length} selected scenarios. Use doctor for live identity readiness.`);
+      return 0;
+    }
     console.log(JSON.stringify(planned.map(c => ({...c,mode:execution.mode})), null, 2));
-    return planned.some((c) => c.missing.length) || (command === "plan" && unsetApiTokens.length) ? 2 : 0;
+    return planned.some((c) => c.missing.length) || (command === "plan" && !apiYaml && unsetApiTokens.length) ? 2 : 0;
   }
   if (command === "run" && execution.mode === "observe") {
     const accounts = new Set(execution.cases.flatMap(plan => [plan.rule.subject,...plan.steps.map(step => step.profile)]));
@@ -204,7 +343,8 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     const missing = profiles.flatMap(profile => unavailableLoginCredentials(profile) ?? []);
     const unfinished = intent && mappings && intent.checks.some(check =>
       !caseBinding(intent,mappings,check)?.blocked && !mappingReady(intent,mappings,check));
-    if (intent && basename(path) === intentName && !onboardingSignal && !nonInteractive && interactive() && (missing.length || unfinished)) {
+    const interactiveSetup = !nonInteractive && interactive() && (!onboardingSignal || Boolean(cancelRun && !live));
+    if (intent && basename(path) === intentName && interactiveSetup && (missing.length || unfinished)) {
       return withTerminal(menuTerminal,async terminal => {
         const prompts = new Prompts(terminal.io,terminal.signal,true);
         let next;
@@ -214,13 +354,21 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
               setup:"Finish project setup",menu:"Return to the main menu",finish:"Save progress and exit",
             });
         } catch (error) {
-          if (error instanceof Cancelled || error instanceof Back || terminal.signal.aborted) return 0;
+          if (error instanceof Cancelled || error instanceof Back || terminal.signal.aborted) {
+            cancelRun?.(!terminal.signal.aborted);
+            return 0;
+          }
           throw error;
         }
         if (next === "menu") throw new ReturnToMenu();
-        if (next === "finish") return 0;
-        return onboard(terminal.io,terminal.signal,(_path,_json,_html,sessions) =>
-          execute(originalArgs,terminal.signal,sessions,createReports,terminal),undefined,true,true,dirname(path),intent);
+        if (next === "finish") { cancelRun?.(true); return 0; }
+        let resumed = false;
+        const status = await onboard(terminal.io,terminal.signal,(_path,_json,_html,sessions) => {
+          resumed = true;
+          return execute(originalArgs,terminal.signal,sessions,createReports,terminal,[],cancelRun);
+        },undefined,true,true,dirname(path),intent);
+        if (!resumed) cancelRun?.(status === 0);
+        return status;
       });
     }
     if (missing.length) {
@@ -229,11 +377,16 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     }
     const blocked = profiles.filter(profile => missingLoginMapping(profile) && !unavailableLoginCredentials(profile));
     if (blocked.length) {
-      if (intent && !onboardingSignal && !nonInteractive && interactive()) {
+      if (intent && interactiveSetup) {
+        let resumed = false;
         const answer = await withTerminal(menuTerminal,terminal =>
           recoverIntentLogin(new Prompts(terminal.io,terminal.signal,true),path,intent,
-            sessions => execute(originalArgs,terminal.signal,sessions,createReports,terminal)));
+            sessions => {
+              resumed = true;
+              return execute(originalArgs,terminal.signal,sessions,createReports,terminal,[],cancelRun);
+            }));
         if (answer === "menu") throw new ReturnToMenu();
+        if (!resumed) cancelRun?.(answer === 0);
         return answer;
       }
       console.error("Setup blocked for "+blocked.map(profile => profile.id).join(", ")+
@@ -277,7 +430,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
         execution,
         runId,
         record,
-        signal,live,nonInteractive,console.error,menuTerminal,
+        signal,live,nonInteractive,console.error,menuTerminal,cancelRun,
       );
     } else {
       const file = z

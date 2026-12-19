@@ -55,7 +55,7 @@ export async function writeCredentialTemplate(folder:string,names:readonly strin
       const missing = [...new Set(names)].filter(name => !Object.hasOwn(existing,name));
       if (!missing.length) return;
       const nl = contents.includes("\r\n") ? "\r\n" : "\n";
-      const comment = append ? ["# Additional sign-in variables."] :
+      const comment = append ? ["# Additional credential variables."] :
         ["# Fill in the credentials for your test accounts, then save this file.",
           "# Empty values cannot be used to sign in.",
           "# Keep this file private. Do not commit it.",

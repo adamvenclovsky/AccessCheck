@@ -7,8 +7,12 @@ import { dirname, resolve } from "node:path";
 import type { Observation } from "./evaluation.js";
 import { collectUI, isPageFailure, Unavailable } from "./ui-observation.js";
 import { observationPlan, uiProject, type UIProject } from "./ui-project.js";
+import { apiPlan } from "./api/plan.js";
+import { apiProblems } from "./api/evidence.js";
+import { verifyApiIdentity } from "./api/runner.js";
+import type { ApiProject } from "./api/schema.js";
 
-type Diagnostic = {
+export type Diagnostic = {
   code:string;
   level:"info" | "blocker";
   message:string;
@@ -17,6 +21,26 @@ type Diagnostic = {
   element?:string;
   step?:string;
 };
+
+export async function inspectApiProject(project: ApiProject, signal: AbortSignal): Promise<Diagnostic[]> {
+  const diagnostics: Diagnostic[] = [];
+  const accounts = new Map(apiPlan(project).map(c => [c.account, c]));
+  for (const [profile, c] of accounts) {
+    if (signal.aborted) {
+      diagnostics.push({level:"blocker",code:"interrupted",message:"API readiness interrupted."});
+      break;
+    }
+    const { evidence } = await verifyApiIdentity(project, c, signal);
+    if (evidence.result === "verified") {
+      diagnostics.push({level:"info",code:"identity_verified",profile,message:`Account ${profile}. API identity verified.`});
+    } else {
+      const code = evidence.result === "unavailable" ? evidence.problem : "identity_mismatch";
+      const reason = evidence.result === "unavailable" ? apiProblems[evidence.problem] : "API identity differs from the configured identity";
+      diagnostics.push({level:"blocker",code,profile,message:`Account ${profile}. ${reason}. Check ${c.tokenEnv} and the identity settings.`});
+    }
+  }
+  return diagnostics;
+}
 const labels:Record<string,string> = {
   identity:"Signed-in identity", ready:"Screen readiness", object:"Prepared object",
   context:"Active context", objectContext:"Object's owning context",
@@ -103,9 +127,9 @@ export async function doctor(path:string, json:boolean, signal:AbortSignal,nonIn
   return readinessOutput(diagnostics,json);
 }
 
-export function readinessOutput(diagnostics:Diagnostic[],json:boolean) {
+export function readinessOutput(diagnostics:Diagnostic[],json:boolean,kind = "ui-readiness") {
   const ready = !diagnostics.some(d => d.level === "blocker");
-  if (json) console.log(JSON.stringify({kind:"ui-readiness",schemaVersion:1,ready,diagnostics},null,2));
+  if (json) console.log(JSON.stringify({kind,schemaVersion:1,ready,diagnostics},null,2));
   else {
     for (const d of diagnostics) console.log(`[${d.code}] ${d.caseId ? d.caseId+" | " : ""}${d.message}`);
     console.log(ready ? "Readiness checks completed without blockers." : "Readiness checks incomplete or blocked.");

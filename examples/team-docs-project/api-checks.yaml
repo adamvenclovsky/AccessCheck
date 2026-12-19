@@ -1,0 +1,51 @@
+# Fictional Team Docs. Supply tokens in credentials.env or the environment.
+environment:
+  id: team-docs-api
+  baseURL: http://127.0.0.1:4176
+identity:
+  path: /api/me
+  pointer: /id
+accounts:
+  bob:
+    tokenEnv: TEAM_DOCS_API_BOB_TOKEN
+    expectedIdentity: bob
+requests:
+  document.read:
+    method: GET
+    path: /api/documents/{id}
+  documents.list:
+    method: GET
+    path: /api/documents
+scenarios:
+  - id: bob-own-document
+    account: bob
+    request: document.read
+    object: own
+    params: { id: doc-mkt-2 }
+    expect:
+      access: allow
+      status: [200]
+      json:
+        - pointer: /document/id
+          equals: doc-mkt-2
+  - id: bob-foreign-document
+    account: bob
+    request: document.read
+    object: foreign
+    params: { id: doc-mkt-1 }
+    expect:
+      access: deny
+      status: [403]
+  - id: bob-list
+    account: bob
+    request: documents.list
+    object: own
+    expect:
+      access: allow
+      status: [200]
+      json:
+        - pointer: /documents
+          someMatch: { pointer: /id, equals: doc-mkt-2 }
+        - pointer: /documents
+          noneMatch: { pointer: /id, equals: doc-mkt-1 }
+suite: [bob-own-document, bob-foreign-document, bob-list]

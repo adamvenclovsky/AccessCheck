@@ -1,6 +1,6 @@
 # AccessCheck
 
-AccessCheck compares observed application behavior with permission expectations supplied by a tester. Use a version 3 project to check what each account can see or use on a prepared screen. Choose manual sign-in for an interactive desktop, saved sign-in for applications that accept a restored session, or form sign-in for unattended runs against a standard username and password form. The visual picker maps elements without activating their business actions. A UI result establishes what the interface displays. Server authorization and resulting application state require independent evidence.
+AccessCheck compares observed application behavior with permission expectations supplied by a tester. UI checks show what each account can see or use on a prepared screen. Choose manual sign-in for an interactive desktop, saved sign-in for applications that accept a restored session, or form sign-in for unattended runs against a standard username and password form. The visual picker maps elements without activating their business actions. A UI result establishes what the interface displays. Server authorization and resulting application state require independent evidence.
 
 ## Install and start
 
@@ -12,13 +12,13 @@ npx.cmd playwright install chromium
 npm.cmd run ac
 ```
 
-Use **Set up or update a project** to create or edit `checks.yaml` and map the application controls. Choose a private project folder outside the checkout. **Run checks** compares observed permissions and saves reports. **Check project readiness** diagnoses setup and sign-in blockers. **Exit** closes AccessCheck. The `ac` command builds automatically each time. On Linux, use `npm` and `npx` in place of `npm.cmd` and `npx.cmd`.
+Use **Set up or update a project** to create or open a UI, API, or combined project. Choose a private project folder outside the checkout, then edit the generated YAML and use UI mapping for browser checks. **Run checks** compares observed permissions and saves reports. **Check project readiness** diagnoses setup and sign-in blockers. The `ac` command builds automatically each time. See the [unified project walkthrough](docs/unified-ui-api-milestone.md) for a runnable Team Docs project and the CI command.
 
 The [first-check walkthrough](docs/first-ui-permission-check.md) covers a fictional local application, account setup, target selection and certificate recovery. The [configuration reference](docs/ui-observation.md) covers direct JSON configuration, supported checks and limitations.
 
 The [manual acceptance walkthrough](docs/manual-acceptance.md) uses the same fictional app to exercise page readiness, report outcomes, and recovery.
 
-To check which accounts can read which data through another application's HTTP API, use a version 4 project. It needs no browser. See [API permission checks](docs/api-checks.md).
+API checks use GET requests to verify which accounts can read which data. Set them up in `api-checks.yaml`. See [API permission checks](docs/api-checks.md) for engine details and the direct JSON format.
 
 [Team Docs](test-apps/team-docs/) is the shared fictional UI and API integration target, with ready-to-run [UI](examples/team-docs-ui.json) and [API](examples/team-docs-api.json) projects.
 
@@ -37,9 +37,7 @@ Folder runs write uniquely named JSON and HTML reports in the project's `results
 
 Use `--non-interactive` with `run` or `doctor` in CI. It accepts form and saved sign-in and rejects plans that require manual sign-in. Form accounts can read values from `credentials.env` next to `checks.yaml`. Process environment variables take precedence, so CI can inject its own secrets. If the overview says the form settings are unused for an account, check its effective `sign_in` mode. Set it to `form` if you intended automatic login, then reopen setup to map the form. See the [form sign-in walkthrough](docs/first-ui-permission-check.md#unattended-form-sign-in).
 
-If an interactive run finds a missing login mapping, choose **Map the sign-in form now**, then **Run the requested checks**. Existing permission mappings are kept. An unattended run reports the affected checks as incomplete and prints the setup command. It can still run independent checks.
-
-If credentials or UI mappings are missing, choose **Finish project setup**. Onboarding can create a private `credentials.env` with blank entries for the configured variable names. Fill the file in your editor and reload it in the same wizard. Then continue mapping the application using the signed-in account.
+When a project run reports missing credentials or UI mappings, reopen onboarding and choose **Prepare or reload credentials.env** or **Open UI mapping setup**. Fill any blank credential entries in your editor, then reload them in the same session. Independent API checks can still run when the UI component is blocked.
 
 The main menu returns after each action. Choose **Exit** when you are done. Standalone commands finish after reporting their result. If the login page cannot open or render, follow the [login setup recovery steps](docs/first-ui-permission-check.md#recover-login-page-setup).
 

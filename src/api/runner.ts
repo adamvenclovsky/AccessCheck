@@ -17,6 +17,24 @@ type IdentityCheck = { evidence: IdentityEvidence; token?: string };
 /** Visible ASCII only: anything else cannot travel in an HTTP header unchanged. */
 const headerSafe = /^[\x21-\x7E]+$/u;
 
+function redactToken(value: string, token: string): string {
+  const escaped = JSON.stringify(token).slice(1,-1);
+  return escaped === token ? value.replaceAll(token,"[redacted]") :
+    value.replaceAll(escaped,"[redacted]").replaceAll(token,"[redacted]");
+}
+
+export async function verifyApiIdentity(project: ApiProject, c: ApiPlannedCase, signal: AbortSignal,
+  dependencies: ApiRunDependencies = {}): Promise<IdentityCheck> {
+  const token = (dependencies.credential ?? credentialValue)(c.tokenEnv)?.trim();
+  if (!token) return { evidence: { result: "unavailable", problem: "credential_missing" } };
+  if (!headerSafe.test(token)) return { evidence: { result: "unavailable", problem: "credential_malformed" } };
+  const http = await getJson({ baseURL: project.environment.baseURL, timeoutMs: project.environment.timeoutMs,
+    fetch: dependencies.fetch }, project.identity.path, token, signal);
+  const evidence = inspectIdentity(http, project.identity.pointer, c.expectedSubject);
+  if ("observed" in evidence) evidence.observed = redactToken(evidence.observed,token);
+  return { evidence, token };
+}
+
 /**
  * Runs the planned API cases without a browser. Each account's identity is verified once per run
  * and every request of an unverified account is skipped. Tokens stay in memory: the recorded
@@ -26,19 +44,11 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
   record: (observation: Observation) => void, signal: AbortSignal, dependencies: ApiRunDependencies = {}) {
   const client: HttpClientOptions = { baseURL: project.environment.baseURL,
     timeoutMs: project.environment.timeoutMs, fetch: dependencies.fetch };
-  const readCredential = dependencies.credential ?? credentialValue;
   const identities = new Map<string, Promise<IdentityCheck>>();
 
-  async function verify(c: ApiPlannedCase): Promise<IdentityCheck> {
-    const token = readCredential(c.tokenEnv)?.trim();
-    if (!token) return { evidence: { result: "unavailable", problem: "credential_missing" } };
-    if (!headerSafe.test(token)) return { evidence: { result: "unavailable", problem: "credential_malformed" } };
-    const http = await getJson(client, project.identity.path, token, signal);
-    return { evidence: inspectIdentity(http, project.identity.pointer, c.expectedSubject), token };
-  }
   const identityOf = (c: ApiPlannedCase) => {
     let check = identities.get(c.account);
-    if (!check) identities.set(c.account, check = verify(c));
+    if (!check) identities.set(c.account, check = verifyApiIdentity(project, c, signal, dependencies));
     return check;
   };
 
@@ -51,7 +61,14 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
     if (identity.result !== "verified" || !token) continue;
     signal.throwIfAborted();
     const http = await getJson(client, c.request.path, token, signal);
-    observation.apiEvidence.response = inspectResponse(c.expect, http);
+    const response = inspectResponse(c.expect, http);
+    if (response.result === "allow") {
+      for (const assertion of response.assertions ?? []) {
+        assertion.expected = redactToken(assertion.expected,token);
+        assertion.observed = redactToken(assertion.observed,token);
+      }
+    }
+    observation.apiEvidence.response = response;
   }
 }
 

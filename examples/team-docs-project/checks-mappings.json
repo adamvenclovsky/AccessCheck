@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "sessions": {},
+  "loginForms": {
+    "595f88e4e79b0ce0d088a7f07258c170173eea5f50a144c6e096e2ea32bbb7ab": {
+      "username": { "by": "testId", "testId": "username" },
+      "password": { "by": "testId", "testId": "password" },
+      "submit": { "by": "testId", "testId": "sign-in" }
+    }
+  },
+  "bindings": {
+    "8-bob-edit.3-bob.4-page": {
+      "key": "7b377f94539c4c41a65a83835839db1b5901cba726168d3b20c3aca58bdb1028",
+      "scope": "b566748081d87e6536bed1668703776931f169a812eb3660312163326a9e9dca",
+      "containers": [
+        { "id": "account", "locator": { "by": "testId", "testId": "account" } },
+        { "id": "main", "locator": { "by": "role", "role": "main", "name": "Documents" } }
+      ],
+      "elements": [
+        { "id": "identity", "within": "account", "locator": { "by": "testId", "testId": "identity" } },
+        { "id": "context", "within": "account", "locator": { "by": "testId", "testId": "workspace" } },
+        { "id": "ready", "within": "main", "locator": { "by": "testId", "testId": "page-ready" } },
+        { "id": "object", "within": "main", "locator": { "by": "testId", "testId": "document-id" } },
+        { "id": "control", "within": "main", "locator": { "by": "testId", "testId": "edit-document" } }
+      ]
+    }
+  }
+}

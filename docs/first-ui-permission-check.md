@@ -19,7 +19,7 @@ $ProjectDir = Join-Path $env:LOCALAPPDATA 'AccessCheck\Reading Room'
 npm.cmd run ac -- onboard $ProjectDir
 ```
 
-You can also run `npm.cmd run ac`, choose **Set up or update a project**, and paste the folder path. Paths with spaces and matching quotes work. AccessCheck creates `checks.yaml` in a new project and displays its path. Edit it in any editor. The following example uses the fictional app.
+You can also run `npm.cmd run ac`, choose **Set up or update a project**, and paste the folder path. Paths with spaces and matching quotes work. Choose **UI checks** for a new project. AccessCheck creates `checks.yaml` and displays the project folder. Edit it in any editor. The following example uses the fictional app.
 
 ```yaml
 version: 1
@@ -41,7 +41,7 @@ checks:
     expect: visible-disabled       # The permission expected by the tester.
 ```
 
-Choose **I have filled in the file — validate and continue**. If validation fails, edit the file and choose Validate again. **Save and exit** lets you resume later with the same folder and file.
+Choose **Open UI mapping setup**, then **I have filled in the file — validate and continue**. If validation fails, edit the file and choose Validate again. **Save and exit** lets you resume later with the same folder and file.
 
 | Expectation | Meaning |
 |---|---|
@@ -119,7 +119,7 @@ An account can override the application mode with its own `sign_in`. Each accoun
 
 If the overview says form settings are unused, choose **Edit sign-in mode in checks.yaml**. Set `application.sign_in: form` to change the default, or set `sign_in: form` under the affected account. Save the file and choose **Reload checks.yaml**. AccessCheck shows the effective mode before opening Chromium.
 
-Choose **Prepare or reload credentials.env** in setup or **Finish project setup** if an interactive run finds a blocker. Create the private file next to `checks.yaml` using **Create credentials.env with the required variable names**. AccessCheck writes empty entries for the names in YAML. For an existing file, **Append missing variable names to credentials.env** preserves its existing contents. Open the file in your editor and enter values for your test accounts. Keep it out of source control and build artifacts.
+Choose **Prepare or reload credentials.env** in onboarding. AccessCheck writes empty entries for missing variable names from the YAML and preserves existing values and unrelated entries. Open the file in your editor and enter values for your test accounts. Keep it out of source control and build artifacts.
 
 ```dotenv
 AC_READER_USERNAME=

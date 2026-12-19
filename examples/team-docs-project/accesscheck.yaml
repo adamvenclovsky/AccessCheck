@@ -1,0 +1,3 @@
+# Enabled configurations in this directory.
+ui: checks.yaml
+api: api-checks.yaml

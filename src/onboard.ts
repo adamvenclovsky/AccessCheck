@@ -126,7 +126,7 @@ async function exists(path:string) {
   }
 }
 
-async function privateDirectory(input:string) {
+export async function privateDirectory(input:string) {
   const checkout = await realpath(fileURLToPath(new URL("../",import.meta.url)));
   const directory = resolve(unquotePath(input));
   function inside(path:string) {

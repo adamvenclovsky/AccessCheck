@@ -14,9 +14,9 @@ export type ExecutionPlan =
   | {mode:"api"; project:ApiProject; cases:ApiPlannedCase[]};
 
 export function executePlan(plan:ExecutionPlan, runId:string, record:(obs:Observation)=>void, signal:AbortSignal, live?:LiveSessions,
-  nonInteractive = false,progress?:(message:string)=>void,terminal?:TerminalSession):Promise<unknown> {
+  nonInteractive = false,progress?:(message:string)=>void,terminal?:TerminalSession,cancelRun?:()=>void):Promise<unknown> {
   switch (plan.mode) {
-    case "observe": return collectUI(plan.project,plan.path,plan.cases,record,signal,"observe",live,nonInteractive,progress,terminal);
+    case "observe": return collectUI(plan.project,plan.path,plan.cases,record,signal,"observe",live,nonInteractive,progress,terminal,cancelRun);
     case "execute": return collect(plan.adapter,plan.cases,runId,record,signal);
     case "api": return collectApi(plan.project,plan.cases,record,signal);
     default: return plan satisfies never;

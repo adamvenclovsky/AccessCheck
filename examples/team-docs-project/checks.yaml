@@ -1,0 +1,22 @@
+version: 1
+name: Team Docs
+application:
+  url: http://127.0.0.1:4176
+  sign_in: form
+login:
+  page: /login
+accounts:
+  bob:
+    identity: bob
+    credentials:
+      username_env: TEAM_DOCS_BOB_USER
+      password_env: TEAM_DOCS_BOB_PASSWORD
+checks:
+  - id: bob-edit
+    description: Bob can see an enabled Edit control on his own document
+    accounts: [bob]
+    page: /documents/doc-mkt-2
+    workspace: Marketing
+    item: doc-mkt-2
+    control: Edit
+    expect: visible-enabled

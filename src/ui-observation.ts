@@ -400,7 +400,7 @@ export function observationResults(plan:UIPlan):UIResult[] {
 
 export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
   record:(obs:Observation)=>void, signal:AbortSignal, purpose:"observe"|"diagnose"="observe", borrowed?:LiveSessions,nonInteractive = false,
-  progress?:(message:string)=>void, menuTerminal?:TerminalSession) {
+  progress?:(message:string)=>void, menuTerminal?:TerminalSession, cancelRun?:()=>void) {
   signal.throwIfAborted();
   let browser:Browser|undefined;
   const traceUI = purpose === "observe" && process.env.ACCESSCHECK_UI_TRACE === "1";
@@ -541,7 +541,10 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
               if (prerequisite && result.outcome !== "PASS" || manual && result.outcome === "INCONCLUSIVE") break;
             }
           } catch (error) {
-            if (error instanceof Cancelled || error instanceof Back || terminal?.signal.aborted) throw new Unavailable("Manual verification stopped","interrupted");
+            if (error instanceof Cancelled || error instanceof Back || terminal?.signal.aborted) {
+              cancelRun?.();
+              throw new Unavailable("Manual verification stopped","interrupted");
+            }
             const code = signal.aborted ? "interrupted" : manual && live?.unavailable(project.environment,profile) ? "window_closed" : error instanceof Unavailable ? error.code :
               !context ? "session_unavailable" : stage === "Prepared page could not be loaded" ? "page_unavailable" : "read_unavailable";
             const pending = visit.entries.find(e => e.row.outcome === "NOT_RUN" && (!isPageFailure(code) || e.guard)) ??
@@ -584,7 +587,13 @@ export async function collectUI(project:UIProject, path:string, plans:UIPlan[],
                 return;
               }
               try { await live.recover(project.environment,profile,code === "text_mismatch" && !identityMismatch ? "prerequisite_changed" : code,reason); }
-              catch (error) { if (!borrowed && (error instanceof Back || error instanceof Cancelled)) return; throw error; }
+              catch (error) {
+                if (error instanceof Back || error instanceof Cancelled) {
+                  cancelRun?.();
+                  if (!borrowed) return;
+                }
+                throw error;
+              }
               for (const prior of rows.filter(r => r.group === "permission" && ["PASS","FAIL"].includes(r.outcome)))
                 completed.set(prior.layer,{...prior});
               interruptions[0]!.restarted = true;

@@ -1,6 +1,6 @@
 # API permission checks
 
-A version 4 project checks which accounts can read which data through another application's HTTP API. It needs no browser and no saved sessions. You describe the API, the test accounts and the expected results in JSON. You do not write an adapter.
+API checks verify which accounts can read which data through an application's HTTP API. They use a configured API and test accounts without a browser session or application adapter. For `api-checks.yaml` and live readiness, start with the [unified project workflow](unified-ui-api-milestone.md). This page describes the engine and its direct JSON format.
 
 Example: Alice may read document A. Bob may not read document A, but he may read his own document B.
 
