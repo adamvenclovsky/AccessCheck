@@ -6,20 +6,23 @@ const read = path => JSON.parse(readFileSync(path, "utf8"));
 const node = (...args) => spawnSync(process.execPath, ["dist/cli.js", ...args], { encoding: "utf8", timeout: 25000 });
 
 /** A real report produced by the real CLI from saved evidence, so no browser or server is needed. */
-function makeReport(info, name, evidence) {
+function makeReport(info, name, evidence, status) {
   const evidencePath = info.outputPath(name + "-evidence.json");
   const report = info.outputPath(name + ".json");
   writeFileSync(evidencePath, JSON.stringify(evidence));
-  node("replay", "examples/project.json", evidencePath, report);
+  const replay = node("replay", "examples/project.json", evidencePath, report);
+  const diagnostic = [replay.error?.message, replay.signal, replay.stdout, replay.stderr].filter(Boolean).join("\n");
+  expect(replay.status, diagnostic).toBe(status);
+  expect(existsSync(report), diagnostic).toBe(true);
   return report;
 }
 const reports = info => {
   const blocked = read("examples/correct.json");
   blocked.observations[0].apiSubject = "editor"; // wrong API identity: the case cannot be verified
   return {
-    correct: makeReport(info, "correct", read("examples/correct.json")),
-    mismatch: makeReport(info, "mismatch", read("examples/unauthorized-update.json")),
-    blocked: makeReport(info, "blocked", blocked),
+    correct: makeReport(info, "correct", read("examples/correct.json"), 0),
+    mismatch: makeReport(info, "mismatch", read("examples/unauthorized-update.json"), 1),
+    blocked: makeReport(info, "blocked", blocked, 2),
   };
 };
 function compare(info, before, after, extra = []) {

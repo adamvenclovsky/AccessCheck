@@ -5,6 +5,7 @@ import type { IdentityEvidence } from "./evidence.js";
 import { inspectIdentity, inspectResponse } from "./inspect.js";
 import { apiAccount, type ApiAccount, type ApiPlannedCase } from "./plan.js";
 import { collectMutation, mutationChecks } from "./mutation.js";
+import { collectExistence, existenceChecks } from "./existence.js";
 import type { ApiProject } from "./schema.js";
 
 export interface ApiRunDependencies {
@@ -50,9 +51,11 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
     const observation: Observation = { caseId: c.caseId, browserSubject: null, apiSubject: null, cleanup: "unnecessary" };
     record(observation);
     if (c.mutation) {
-      observation.apiMutation = mutationChecks(c.mutation);
+      observation.apiMutation = c.mutation.kind === "mutation" ? mutationChecks(c.mutation) : existenceChecks(c.mutation);
       try {
-        await collectMutation(c.mutation,client,observation.apiMutation,identityOf,signal);
+        if (c.mutation.kind === "mutation")
+          await collectMutation(c.mutation,client,observation.apiMutation,identityOf,signal);
+        else await collectExistence(c.mutation,client,observation.apiMutation,identityOf,signal);
       } finally {
         const cleanup = observation.apiMutation.find(row => row.layer === "cleanup")?.outcome;
         observation.cleanup = cleanup === "PASS" ? "ok" : cleanup === "INCONCLUSIVE" ? "failed" : "unnecessary";

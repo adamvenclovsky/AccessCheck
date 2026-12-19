@@ -2,7 +2,7 @@ import { z } from "zod";
 import { id } from "../core.js";
 import { validOrigin, validUIPath } from "../ui-project.js";
 import { isPointer } from "./json-pointer.js";
-import { mutationPhases, mutationScenario } from "./mutation-schema.js";
+import { createScenario, deleteScenario, lifecycleSteps, mutationScenario } from "./mutation-schema.js";
 
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u, "Expected an environment variable name");
 const paramName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u, "Expected a path parameter name");
@@ -62,7 +62,8 @@ export const apiShape = z.strictObject({
   suite: z.array(id).min(1),
 });
 const lifecycleShape = apiShape.extend({
-  scenarios: z.array(z.discriminatedUnion("kind",[mutationScenario,scenario.extend({kind:z.undefined().optional()})])).min(1),
+  scenarios: z.array(z.discriminatedUnion("kind",[mutationScenario,createScenario,deleteScenario,
+    scenario.extend({kind:z.undefined().optional()})])).min(1),
 });
 export type ApiProject = z.infer<typeof lifecycleShape>;
 export type ApiScenario = ApiProject["scenarios"][number];
@@ -109,13 +110,14 @@ function validateApiProject(project: ApiProject, ctx: z.RefinementCtx) {
     const path = ["scenarios", i];
     if (scenarioIds.has(s.id)) issue([...path, "id"], "Duplicate ID");
     scenarioIds.add(s.id);
-    if (s.kind === "mutation") {
-      for (const phase of mutationPhases) {
-        const step = s[phase];
+    if (s.kind) {
+      for (const {phase,step} of lifecycleSteps(s)) {
         if (!Object.hasOwn(project.accounts, step.account)) issue([...path,phase,"account"], "Unknown account");
         if (!sameOrigin(step.path) || hasDotSegment(step.path))
           issue([...path,phase,"path"], "Expected a same-origin path without dot segments");
       }
+      if (s.kind === "delete" && (!sameOrigin(s.verify.byIdPath) || hasDotSegment(s.verify.byIdPath)))
+        issue([...path,"verify","byIdPath"], "Expected a same-origin path without dot segments");
       const reader = project.accounts[s.verify.account], actor = project.accounts[s.action.account];
       if (reader && actor && (reader.expectedIdentity === actor.expectedIdentity || reader.tokenEnv === actor.tokenEnv))
         issue([...path,"verify","account"], "The reader must use a distinct identity and token variable");

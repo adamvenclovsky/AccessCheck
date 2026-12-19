@@ -18,7 +18,7 @@ The [first-check walkthrough](docs/first-ui-permission-check.md) covers a fictio
 
 The [manual acceptance walkthrough](docs/manual-acceptance.md) uses the same fictional app to exercise page readiness, report outcomes, and recovery.
 
-Configure API checks in `api-checks.yaml`. Use GET scenarios for read permissions or the [mutation lifecycle](docs/api-mutation-milestone.md) for a disposable document update with independent state verification and cleanup. See [API permission checks](docs/api-checks.md) for the read engine and direct JSON format.
+Configure API checks in `api-checks.yaml`. Use GET for read permissions, the [PATCH lifecycle](docs/api-mutation-milestone.md) for a disposable update, or [CREATE and DELETE scenarios](docs/api-create-delete-milestone.md) for creation and deletion permissions. The mutation scenarios verify state independently and clean up confirmed fixtures. See [API permission checks](docs/api-checks.md) for the read engine and direct JSON format.
 
 [Team Docs](test-apps/team-docs/) is the shared fictional UI and API integration target, with ready-to-run [UI](examples/team-docs-ui.json) and [API](examples/team-docs-api.json) projects.
 

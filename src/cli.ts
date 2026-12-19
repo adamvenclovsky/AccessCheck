@@ -12,6 +12,8 @@ import { evaluateApiCase } from "./api/evaluate.js";
 import { redactApiCredential } from "./api/inspect.js";
 import { apiAccounts, apiDefinitionHash } from "./api/plan.js";
 import { mutationChecks } from "./api/mutation.js";
+import { existenceChecks } from "./api/existence.js";
+import { lifecycleSteps } from "./api/mutation-schema.js";
 import { unsetTokens } from "./api/runner.js";
 import { apiName, isApiFile, parseApiYaml, selectApiScenarios } from "./api/yaml.js";
 import { diagnosticURL, observationResults, Unavailable } from "./ui-observation.js";
@@ -336,7 +338,11 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
       console.log(`Valid API YAML. ${planned.length} selected scenarios. Use doctor for live identity readiness.`);
       return 0;
     }
-    console.log(JSON.stringify(planned.map(c => ({...c,mode:execution.mode})), null, 2));
+    const plan = execution.mode === "api" ? execution.cases.map(({mutation,...c}) => ({
+      ...c,mode:"api", ...(mutation && {mutation:{kind:mutation.kind,
+        steps:lifecycleSteps(mutation).map(({phase,step}) => ({phase,account:step.account,method:step.method,path:step.path}))}}),
+    })) : planned.map(c => ({...c,mode:execution.mode}));
+    console.log(JSON.stringify(plan, null, 2));
     return planned.some((c) => c.missing.length) || (command === "plan" && !apiYaml && unsetApiTokens.length) ? 2 : 0;
   }
   if (command === "run" && execution.mode === "observe") {
@@ -472,7 +478,8 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     if (execution.mode === "api") {
       const selected = execution.cases.find(c => c.caseId === caseId)!;
       const reportSubject = redactApiCredential(selected.expectedSubject, credentialValue(selected.tokenEnv)?.trim());
-      const mutationRows = selected.mutation && (obs?.apiMutation ?? mutationChecks(selected.mutation));
+      const mutationRows = selected.mutation && (obs?.apiMutation ?? (selected.mutation.kind === "mutation"
+        ? mutationChecks(selected.mutation) : existenceChecks(selected.mutation)));
       return {caseId, mode:"api", rule, expectedSubject:reportSubject, observation:obs, missing, presentation:selected.presentation,
         api:{account:selected.account, method:selected.request.method, path:selected.request.template, object:selected.object,
           ...(selected.mutation && {mutation:true})},
@@ -521,7 +528,7 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     if (execution.cases.some(c => !c.mutation))
       console.log("GET-only API checks verify server responses only. They do not test the UI or resulting data changes.");
     if (execution.cases.some(c => c.mutation))
-      console.log("API mutation checks report the PATCH response, independently read state, and cleanup separately.");
+      console.log("API mutation checks report the action response, independently read state, and cleanup separately.");
   }
   let writeFailed = false;
   console.error("Saving reports...");

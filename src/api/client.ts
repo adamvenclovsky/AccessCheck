@@ -55,7 +55,7 @@ export async function getJson(options: HttpClientOptions, path: string, token: s
 }
 
 export async function requestJson(options: HttpClientOptions, path: string, token: string, signal: AbortSignal,
-  request: { method:"GET" | "DELETE" } | { method:"POST" | "PATCH"; body:Json }): Promise<HttpResult> {
+  request: { method:"GET" | "DELETE" } | { method:"POST" | "PATCH"; body:Json; readBody?:false }): Promise<HttpResult> {
   signal.throwIfAborted();
   const url = new URL(path, options.baseURL);
   if (url.origin !== options.baseURL) throw Error("Refusing a request outside the configured origin");
@@ -73,7 +73,7 @@ export async function requestJson(options: HttpClientOptions, path: string, toke
       await response.body?.cancel().catch(() => undefined);
       return { kind: "response", status: response.status };
     }
-    if (request.method === "DELETE" || request.method === "PATCH") {
+    if (request.method === "DELETE" || request.method === "PATCH" || ("readBody" in request && request.readBody === false)) {
       await response.body?.cancel().catch(() => undefined);
       return { kind:"response", status:response.status };
     }

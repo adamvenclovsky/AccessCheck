@@ -17,8 +17,11 @@ const initialDocs = [
   { id: 'doc-mkt-2', title: 'Launch checklist', workspace: 'Marketing', owner: 'bob', status: 'Ready' },
   { id: 'doc-eng-1', title: 'Deployment guide', workspace: 'Engineering', owner: 'charlie', status: 'Ready' },
 ];
-let docs, sessions, mutationAttempts;
-function reset() { docs = structuredClone(initialDocs); sessions = new Map(); mutationAttempts = new Set(); }
+let docs, sessions, mutationAttempts, fixtureWrites, fixtureDeletes;
+function reset() {
+  docs = structuredClone(initialDocs); sessions = new Map(); mutationAttempts = new Set();
+  fixtureWrites = 0; fixtureDeletes = new Set();
+}
 reset();
 const json = (res, status, value) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
 const userFor = req => {
@@ -42,6 +45,58 @@ async function documentBody(req) {
   } catch { return undefined; }
 }
 const validTitle = value => typeof value === 'string' && /^[a-zA-Z0-9 _-]{1,120}$/.test(value);
+
+// Separate fictional collection for 2B. Seed documents cannot be changed through it.
+async function lifecycleFixtures(req, res, url, name) {
+  if (req.method === 'GET' && url.pathname === '/api/test-fixtures') {
+    if (name !== 'charlie' || (bugMode === 'lifecycle_reader_lost' && fixtureWrites) ||
+        (bugMode === 'delete_verify_lost' && fixtureDeletes.size))
+      return json(res,403,{error:'Test fixture read denied'});
+    const marker = url.searchParams.get('marker'), id = url.searchParams.get('id');
+    if (Boolean(marker) === Boolean(id)) return json(res,400,{error:'Select one fixture filter'});
+    const items = docs.filter(doc => doc.lifecycle && (marker ? doc.marker === marker : doc.id === id));
+    if (fixtureWrites && bugMode === 'lifecycle_lookup_invalid') return json(res,200,{items:[]});
+    if (fixtureWrites && bugMode === 'lifecycle_lookup_partial')
+      return json(res,200,{items:[],total:items.length,complete:false});
+    return json(res,200,{items,total:items.length,complete:true});
+  }
+  if (req.method === 'POST' && url.pathname === '/api/test-fixtures') {
+    const body = await documentBody(req);
+    if (!validTitle(body?.title) || typeof body.marker !== 'string' || !/^accesscheck-[a-f0-9-]{36}$/.test(body.marker))
+      return json(res,400,{error:'Expected a disposable title and marker'});
+    fixtureWrites++;
+    console.log('Team Docs lifecycle POST');
+    const allowed = name === 'alice';
+    if (!allowed && !['create_reject_mutates','create_reject_mutates_cleanup_failure','create_async_mutates'].includes(bugMode))
+      return json(res,403,{error:'Creation denied'});
+    if (bugMode === 'create_hold_missing') return;
+    if (bugMode !== 'create_missing') docs.push({id:'temporary-'+randomUUID(),lifecycle:true,owner:name,
+      workspace:users[name].workspace,status:'Ready',marker:body.marker,
+      title:bugMode === 'create_wrong_value' ? 'Wrong title' : body.title});
+    if (bugMode === 'create_hold') return;
+    if (bugMode === 'create_async_mutates') return json(res,202,{accepted:true});
+    return allowed ? json(res,201,{accepted:true}) : json(res,403,{error:'Creation denied'});
+  }
+  const match = /^\/api\/test-fixtures\/([^/]+)$/.exec(url.pathname);
+  if (req.method === 'DELETE' && match) {
+    const doc = docs.find(doc => doc.lifecycle && doc.id === match[1]);
+    if (!doc) return json(res,404,{error:'Fixture not found'});
+    fixtureWrites++;
+    console.log('Team Docs lifecycle DELETE');
+    const first = !fixtureDeletes.has(doc.id);
+    fixtureDeletes.add(doc.id);
+    if (first && (name === 'bob' && bugMode === 'delete_hold_action' || bugMode === 'delete_hold_allowed')) return;
+    const allowed = name === 'alice';
+    if (allowed && ['lifecycle_cleanup_failure','create_reject_mutates_cleanup_failure'].includes(bugMode))
+      return json(res,503,{error:'Cleanup unavailable'});
+    if (allowed && bugMode === 'lifecycle_hold_cleanup') return;
+    if (!allowed && !(first && bugMode === 'delete_reject_mutates')) return json(res,403,{error:'Deletion denied'});
+    if (!(first && bugMode === 'delete_kept')) docs = docs.filter(item => item !== doc);
+    if (!allowed) return json(res,403,{error:'Deletion denied'});
+    res.writeHead(204); return res.end();
+  }
+  return json(res,404,{error:'Fixture route not found'});
+}
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const name = userFor(req);
@@ -70,6 +125,8 @@ const server = createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     if (!name || !/^Bearer /.test(req.headers.authorization ?? '')) return json(res, 401, { error: 'Bearer token required' });
     const user = users[name];
+    if (url.pathname === '/api/test-fixtures' || url.pathname.startsWith('/api/test-fixtures/'))
+      return lifecycleFixtures(req,res,url,name);
     if (req.method === 'GET' && url.pathname === '/api/me') return json(res, 200, { id: name, role: user.role, workspace: user.workspace, verified: user.verified });
     if (req.method === 'GET' && url.pathname === '/api/documents') return json(res, 200, { documents: docs.filter(d => canReadApi(name, d)) });
     if (req.method === 'POST' && url.pathname === '/api/documents') {

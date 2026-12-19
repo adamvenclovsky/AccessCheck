@@ -1,0 +1,133 @@
+# These scenarios change temporary test data. Review accounts and lookup contracts first.
+environment:
+  id: team-docs-create-delete
+  baseURL: http://127.0.0.1:4176
+  timeoutMs: 1500
+identity: { path: /api/me, pointer: /id }
+accounts:
+  alice: { expectedIdentity: alice, tokenEnv: TEAM_DOCS_API_ALICE_TOKEN }
+  bob: { expectedIdentity: bob, tokenEnv: TEAM_DOCS_API_BOB_TOKEN }
+  charlie: { expectedIdentity: charlie, tokenEnv: TEAM_DOCS_API_CHARLIE_TOKEN }
+requests: {}
+scenarios:
+  - id: allowed-create
+    kind: create
+    action:
+      account: alice
+      method: POST
+      path: /api/test-fixtures
+      body: { title: Temporary lifecycle document }
+      markerField: marker # AccessCheck adds a new value for each scenario.
+      expect: { access: allow, status: [201] }
+    verify:
+      account: charlie # Complete read access to the disposable collection.
+      method: GET
+      path: /api/test-fixtures?marker={marker}
+      status: [200]
+      itemsPointer: /items
+      totalPointer: /total
+      completePointer: /complete
+      # The next pointers are relative to each returned item.
+      idPointer: /id
+      markerPointer: /marker
+      values:
+        - { pointer: /title, equals: Temporary lifecycle document }
+        - { pointer: /owner, equals: alice }
+    cleanup:
+      account: alice
+      method: DELETE
+      path: /api/test-fixtures/{fixtureId}
+      status: [204]
+      timeoutMs: 1000
+
+  - id: forbidden-create
+    kind: create
+    action:
+      account: bob
+      method: POST
+      path: /api/test-fixtures
+      body: { title: Temporary lifecycle document }
+      markerField: marker
+      expect: { access: deny, status: [403] }
+    verify:
+      account: charlie
+      method: GET
+      path: /api/test-fixtures?marker={marker}
+      status: [200]
+      itemsPointer: /items
+      totalPointer: /total
+      completePointer: /complete
+      idPointer: /id
+      markerPointer: /marker
+    cleanup:
+      account: alice # The fixture manager can remove unexpected Bob-owned fixtures.
+      method: DELETE
+      path: /api/test-fixtures/{fixtureId}
+      status: [204]
+      timeoutMs: 1000
+
+  - id: allowed-delete
+    kind: delete
+    prepare:
+      account: alice
+      method: POST
+      path: /api/test-fixtures
+      body: { title: Temporary lifecycle document }
+      markerField: marker
+      status: [201]
+    action:
+      account: alice
+      method: DELETE
+      path: /api/test-fixtures/{fixtureId}
+      expect: { access: allow, status: [204] }
+    verify:
+      account: charlie
+      method: GET
+      path: /api/test-fixtures?marker={marker}
+      # The ID lookup must observe the original object even if the marker changes.
+      byIdPath: /api/test-fixtures?id={fixtureId}
+      status: [200]
+      itemsPointer: /items
+      totalPointer: /total
+      completePointer: /complete
+      idPointer: /id
+      markerPointer: /marker
+    cleanup:
+      account: alice
+      method: DELETE
+      path: /api/test-fixtures/{fixtureId}
+      status: [204]
+      timeoutMs: 1000
+
+  - id: forbidden-delete
+    kind: delete
+    prepare:
+      account: alice
+      method: POST
+      path: /api/test-fixtures
+      body: { title: Temporary lifecycle document }
+      markerField: marker
+      status: [201]
+    action:
+      account: bob
+      method: DELETE
+      path: /api/test-fixtures/{fixtureId}
+      expect: { access: deny, status: [403] }
+    verify:
+      account: charlie
+      method: GET
+      path: /api/test-fixtures?marker={marker}
+      byIdPath: /api/test-fixtures?id={fixtureId}
+      status: [200]
+      itemsPointer: /items
+      totalPointer: /total
+      completePointer: /complete
+      idPointer: /id
+      markerPointer: /marker
+    cleanup:
+      account: alice
+      method: DELETE
+      path: /api/test-fixtures/{fixtureId}
+      status: [204]
+      timeoutMs: 1000
+suite: [allowed-create, forbidden-create, allowed-delete, forbidden-delete]
