@@ -17,12 +17,6 @@ type IdentityCheck = { evidence: IdentityEvidence; token?: string };
 /** Visible ASCII only: anything else cannot travel in an HTTP header unchanged. */
 const headerSafe = /^[\x21-\x7E]+$/u;
 
-function redactToken(value: string, token: string): string {
-  const escaped = JSON.stringify(token).slice(1,-1);
-  return escaped === token ? value.replaceAll(token,"[redacted]") :
-    value.replaceAll(escaped,"[redacted]").replaceAll(token,"[redacted]");
-}
-
 export async function verifyApiIdentity(project: ApiProject, c: ApiPlannedCase, signal: AbortSignal,
   dependencies: ApiRunDependencies = {}): Promise<IdentityCheck> {
   const token = (dependencies.credential ?? credentialValue)(c.tokenEnv)?.trim();
@@ -30,9 +24,7 @@ export async function verifyApiIdentity(project: ApiProject, c: ApiPlannedCase, 
   if (!headerSafe.test(token)) return { evidence: { result: "unavailable", problem: "credential_malformed" } };
   const http = await getJson({ baseURL: project.environment.baseURL, timeoutMs: project.environment.timeoutMs,
     fetch: dependencies.fetch }, project.identity.path, token, signal);
-  const evidence = inspectIdentity(http, project.identity.pointer, c.expectedSubject);
-  if ("observed" in evidence) evidence.observed = redactToken(evidence.observed,token);
-  return { evidence, token };
+  return { evidence: inspectIdentity(http, project.identity.pointer, c.expectedSubject, token), token };
 }
 
 /**
@@ -61,14 +53,7 @@ export async function collectApi(project: ApiProject, cases: readonly ApiPlanned
     if (identity.result !== "verified" || !token) continue;
     signal.throwIfAborted();
     const http = await getJson(client, c.request.path, token, signal);
-    const response = inspectResponse(c.expect, http);
-    if (response.result === "allow") {
-      for (const assertion of response.assertions ?? []) {
-        assertion.expected = redactToken(assertion.expected,token);
-        assertion.observed = redactToken(assertion.observed,token);
-      }
-    }
-    observation.apiEvidence.response = response;
+    observation.apiEvidence.response = inspectResponse(c.expect, http, token);
   }
 }
 

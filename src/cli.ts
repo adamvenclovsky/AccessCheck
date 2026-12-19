@@ -9,6 +9,7 @@ import { renderHTML } from "./html.js";
 import { executePlan } from "./runner.js";
 import { parseProject, planExecution } from "./project-modes.js";
 import { evaluateApiCase } from "./api/evaluate.js";
+import { redactApiCredential } from "./api/inspect.js";
 import { apiDefinitionHash } from "./api/plan.js";
 import { unsetTokens } from "./api/runner.js";
 import { apiName, isApiFile, parseApiYaml, selectApiScenarios } from "./api/yaml.js";
@@ -18,7 +19,7 @@ import { doctor, inspectApiProject, inspectProject, readinessOutput, type Diagno
 import { onboard, recoverIntentLogin } from "./onboard.js";
 import { missingLoginMapping, unavailableLoginCredentials } from "./form-login.js";
 import { Back, Cancelled, Prompts, terminalIO, type TerminalSession } from "./onboard-input.js";
-import { withProjectCredentials } from "./credentials.js";
+import { credentialValue, withProjectCredentials } from "./credentials.js";
 import { projectInput, projectOverview, reportPaths, unquotePath } from "./project-workflow.js";
 import { compareCommand, compareUsage } from "./compare-command.js";
 import { onboardProject, prepareProjectCredentials } from "./project-onboard.js";
@@ -467,10 +468,11 @@ async function execute(args:string[], onboardingSignal?:AbortSignal,live?:LiveSe
     }
     if (execution.mode === "api") {
       const selected = execution.cases.find(c => c.caseId === caseId)!;
-      return {caseId, mode:"api", rule, expectedSubject, observation:obs, missing, presentation:selected.presentation,
+      const reportSubject = redactApiCredential(selected.expectedSubject, credentialValue(selected.tokenEnv)?.trim());
+      return {caseId, mode:"api", rule, expectedSubject:reportSubject, observation:obs, missing, presentation:selected.presentation,
         api:{account:selected.account, method:selected.request.method, path:selected.request.template, object:selected.object},
         apiDefinitionHash:apiDefinitionHash(execution.project, selected),
-        ...evaluateApiCase(selected, obs?.apiEvidence)};
+        ...evaluateApiCase({...selected, expectedSubject:reportSubject}, obs?.apiEvidence)};
     }
     return {
       caseId,

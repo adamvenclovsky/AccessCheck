@@ -67,6 +67,14 @@ A separate scripted terminal session used `onboard` to create a fresh API-only p
 
 On the same Windows setup, build and typecheck passed. The focused run passed 60 tests, including the existing API comparison and both Team Docs layers. The full suite passed 232 tests. Windows skipped the two POSIX signal tests.
 
+### API credential redaction
+
+The credential-redaction tests generate real CLI reports against a fictional loopback API. Run them after building with `npx playwright test tests/api.spec.mjs -g "API credential redaction"`. On the audited `a48263c` baseline, all five cases exposed fictional credential markers in JSON and HTML. They cover a long reflected token, a shorter token crossing the display boundary, JSON escaping, and matching and mismatched token-bearing identity values.
+
+The API engine now masks the supplied bearer-token value before bounding display evidence. Identity and assertion comparisons use the original values, and the JSON and HTML reports retain their existing fields. With the fix, the five cases found no credential markers in JSON, HTML, or CLI output, and their PASS, FAIL, and INCOMPLETE outcomes held.
+
+On Windows with Node.js 22.21.0 and Playwright Chromium 159.0.8154.6, build and typecheck passed. The focused run passed 51 tests. The full suite passed 237 tests, with two POSIX signal tests skipped on Windows.
+
 ## Scope and limitations
 
 The manifest selects two independent definitions. Reports have no cross-layer scenario matching or project-level historical comparison. UI evidence covers observable controls and API evidence covers GET responses. API mutations, request bodies, fixture creation, state verification and cleanup belong to a future milestone. The current CI setup uses the CLI and environment variables. A legacy UI-only folder retains its interactive save-and-exit behavior when leaving setup before running checks.

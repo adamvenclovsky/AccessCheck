@@ -56,6 +56,69 @@ const configFor = (origin, change = c => c) => {
 const tokensOf = target => ({ AC_API_ALICE: target.tokens.alice, AC_API_BOB: target.tokens.bob });
 const row = (c, aspect) => c.checks.find(r => r.aspect === aspect);
 
+test.describe("API credential redaction", () => {
+  for (const { name, token, marker, identityMode, value, expected, status, outcome } of [
+    { name: "long reflected token", token: "LONG_TOKEN_CANARY_" + "a".repeat(145),
+      marker: "LONG_TOKEN_CANARY_", value: token => token, expected: () => "[redacted]", status: 1, outcome: "FAIL" },
+    { name: "embedded token across the display boundary", token: "BOUNDARY_CANARY_suffix",
+      marker: "BOUNDARY_CANARY", value: token => "p".repeat(103) + token + " tail", expected: value => value, status: 0, outcome: "PASS" },
+    { name: "token with quotes and backslashes", token: String.raw`ESCAPED_CANARY_"quoted\suffix`,
+      marker: "ESCAPED_CANARY_", value: token => "p".repeat(96) + token + " tail", expected: () => "public value", status: 1, outcome: "FAIL" },
+    { name: "token-bearing mismatched identity", token: "IDENTITY_MISMATCH_CANARY_" + "b".repeat(145),
+      marker: "IDENTITY_MISMATCH_CANARY_", identityMode: "mismatch", status: 2, outcome: "INCONCLUSIVE" },
+    { name: "token-bearing matching identity", token: "IDENTITY_MATCH_CANARY_" + "c".repeat(145),
+      marker: "IDENTITY_MATCH_CANARY_", identityMode: "verified", value: () => "public value",
+      expected: () => "public value", status: 0, outcome: "PASS" },
+  ]) {
+    test(name, async ({}, info) => {
+      const requests = [];
+      const server = createServer((req, res) => {
+        requests.push(req.url);
+        const supplied = req.headers.authorization?.slice("Bearer ".length);
+        if (supplied !== token) { res.writeHead(401).end(); return; }
+        res.setHeader("Content-Type", "application/json");
+        const body = req.url === "/api/me"
+          ? { user: { email: identityMode ? "Account " + supplied : "alice@example.test" } }
+          : { document: value?.(supplied), hidden: "UNSELECTED_BODY_CANARY" };
+        res.end(JSON.stringify(body));
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      try {
+        const config = configFor("http://127.0.0.1:" + server.address().port);
+        if (identityMode === "verified") config.accounts.alice.expectedIdentity = "Account " + token;
+        const c = config.scenarios[0];
+        c.expect.json = [{ pointer: "/document", equals: expected?.(value?.(token)) ?? "public value" }];
+        config.suite = [c.id];
+        const jsonPath = info.outputPath("report.json"), htmlPath = info.outputPath("report.html");
+        const result = await cli(info, ["run", info.outputPath("project.json"), jsonPath, "--html", htmlPath], {
+          files: { "project.json": JSON.stringify(config) }, env: { AC_API_ALICE: token },
+        });
+        expect(result.code).toBe(status);
+        const json = readFileSync(jsonPath, "utf8"), html = readFileSync(htmlPath, "utf8");
+        for (const [channel, content] of [["JSON", json], ["HTML", html], ["CLI", result.output]]) {
+          expect.soft(content.includes(marker), channel + " exposed the credential marker").toBe(false);
+          expect(content.includes("UNSELECTED_BODY_CANARY"), channel + " exposed the response body").toBe(false);
+        }
+        const report = JSON.parse(json).cases[0];
+        const identity = row(report, "identity");
+        if (identityMode === "mismatch") {
+          expect(identity.outcome).toBe(outcome);
+          expect(row(report, "access").outcome).toBe("NOT_RUN");
+          expect(requests).toEqual(["/api/me"]);
+        } else {
+          expect(identity.outcome).toBe("PASS");
+          expect(row(report, "json /document equals").outcome).toBe(outcome);
+          expect(requests).toEqual(["/api/me", "/api/documents/doc-A"]);
+        }
+        const displayed = identityMode ? identity.observed : row(report, "json /document equals").observed;
+        expect(displayed.length).toBeLessThanOrEqual(120);
+        expect(displayed.includes("[redacted]")).toBe(true);
+      } finally { await new Promise(resolve => server.close(resolve)); }
+    });
+  }
+});
+
 test.describe("API permission checks", () => {
   test("one configuration verifies allowed and denied access to two objects", async ({}, info) => {
     await withTarget({}, async target => {
