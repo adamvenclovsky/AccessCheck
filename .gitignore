@@ -9,4 +9,4 @@ credentials.env
 secrets/
 playwright/.auth/
 auth-state*.json
-adams
+.idea/
