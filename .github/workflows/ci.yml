@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CI_DIAGNOSTICS_DIR: results/ci-diagnostics
+
 jobs:
   build-and-typecheck:
     name: Build and typecheck (${{ matrix.os }})
@@ -49,13 +52,13 @@ jobs:
         id: normal-tests
         shell: bash
         env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/normal-tests.json
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ env.CI_DIAGNOSTICS_DIR }}/normal-tests.json
           PLAYWRIGHT_CMD: ${{ runner.os == 'Windows' && 'npx.cmd' || 'npx' }}
           TEST_GREP_INVERT: ${{ runner.os == 'Windows' && 'Team Docs UI checks|external unavailable target blocks dependent requests' || 'Team Docs UI checks' }}
         run: |
-          mkdir -p test-results
+          mkdir -p "$CI_DIAGNOSTICS_DIR"
           set +e
-          "$PLAYWRIGHT_CMD" playwright test --grep-invert "$TEST_GREP_INVERT" --reporter=line,json 2>&1 | tee test-results/normal-tests.log
+          "$PLAYWRIGHT_CMD" playwright test --grep-invert "$TEST_GREP_INVERT" --reporter=line,json 2>&1 | tee "$CI_DIAGNOSTICS_DIR/normal-tests.log"
           test_code=${PIPESTATUS[0]}
           exit "$test_code"
       - name: Collect normal test failure diagnostics
@@ -65,6 +68,7 @@ jobs:
           NPM_CMD: ${{ runner.os == 'Windows' && 'npm.cmd' || 'npm' }}
           PLAYWRIGHT_CMD: ${{ runner.os == 'Windows' && 'npx.cmd' || 'npx' }}
         run: |
+          mkdir -p "$CI_DIAGNOSTICS_DIR"
           {
             echo "OS: $(uname -a)"
             echo "Node: $(node --version)"
@@ -72,11 +76,11 @@ jobs:
             echo "Playwright: $($PLAYWRIGHT_CMD playwright --version)"
             echo "Installed browser(s):"
             "$PLAYWRIGHT_CMD" playwright install --list
-          } > test-results/normal-test-environment.txt 2>&1
-          if [ -f test-results/normal-tests.json ]; then
-            node --input-type=commonjs -e 'const r=require("./test-results/normal-tests.json"); console.log(`Playwright worker count: ${r.config?.workers ?? "unavailable"}`)' >> test-results/normal-test-environment.txt
+          } > "$CI_DIAGNOSTICS_DIR/normal-test-environment.txt" 2>&1
+          if [ -f "$CI_DIAGNOSTICS_DIR/normal-tests.json" ]; then
+            node --input-type=commonjs -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); console.log(`Playwright worker count: ${r.config?.workers ?? "unavailable"}`)' "$CI_DIAGNOSTICS_DIR/normal-tests.json" >> "$CI_DIAGNOSTICS_DIR/normal-test-environment.txt"
           else
-            echo "Playwright worker count: unavailable (JSON report was not produced)" >> test-results/normal-test-environment.txt
+            echo "Playwright worker count: unavailable (JSON report was not produced)" >> "$CI_DIAGNOSTICS_DIR/normal-test-environment.txt"
           fi
       - name: Upload normal test failure diagnostics
         if: failure() && steps.normal-tests.outcome == 'failure'
@@ -84,9 +88,9 @@ jobs:
         with:
           name: normal-test-diagnostics-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            test-results/normal-tests.log
-            test-results/normal-tests.json
-            test-results/normal-test-environment.txt
+            ${{ env.CI_DIAGNOSTICS_DIR }}/normal-tests.log
+            ${{ env.CI_DIAGNOSTICS_DIR }}/normal-tests.json
+            ${{ env.CI_DIAGNOSTICS_DIR }}/normal-test-environment.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -113,12 +117,12 @@ jobs:
       - name: Run Team Docs integration test
         run: npx playwright test tests/team-docs.integration.test.mjs
         env:
-          TEAM_DOCS_DIAGNOSTICS_DIR: test-results/team-docs-diagnostics
+          TEAM_DOCS_DIAGNOSTICS_DIR: ${{ env.CI_DIAGNOSTICS_DIR }}/team-docs-diagnostics
       - name: Upload fictional Team Docs diagnostic reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: team-docs-diagnostics-${{ runner.os }}
-          path: test-results/team-docs-diagnostics/
+          path: ${{ env.CI_DIAGNOSTICS_DIR }}/team-docs-diagnostics/
           if-no-files-found: ignore
           retention-days: 7
