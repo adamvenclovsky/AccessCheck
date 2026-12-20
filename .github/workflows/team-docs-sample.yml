@@ -1,0 +1,101 @@
+name: AccessCheck tester sample (Team Docs)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sample-pipeline:
+    name: Sample tester pipeline (not AccessCheck development CI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - name: Run against fresh local Team Docs project
+        id: sample
+        shell: bash
+        env:
+          TEAM_DOCS_ALICE_USER: alice
+          TEAM_DOCS_ALICE_PASSWORD: alice-pass
+          TEAM_DOCS_BOB_USER: bob
+          TEAM_DOCS_BOB_PASSWORD: bob-pass
+          TEAM_DOCS_CHARLIE_USER: charlie
+          TEAM_DOCS_CHARLIE_PASSWORD: charlie-pass
+          TEAM_DOCS_API_ALICE_TOKEN: teamdocs-alice-token
+          TEAM_DOCS_API_BOB_TOKEN: teamdocs-bob-token
+          TEAM_DOCS_API_CHARLIE_TOKEN: teamdocs-charlie-token
+        run: |
+          set -u
+          project="$RUNNER_TEMP/accesscheck-team-docs-project"
+          results="$GITHUB_WORKSPACE/sample-results"
+          mkdir -p "$project" "$results"
+          cp examples/team-docs-project/accesscheck.yaml examples/team-docs-project/checks.yaml examples/team-docs-project/checks-mappings.json "$project/"
+          cp examples/team-docs-project/api-checks.yaml "$project/"
+          cp examples/team-docs-mutation/api-checks.yaml "$project/api-mutation.yaml"
+          cp examples/team-docs-create-delete/api-checks.yaml "$project/api-create-delete.yaml"
+
+          node test-apps/team-docs/server.mjs > "$RUNNER_TEMP/team-docs.log" 2>&1 &
+          app_pid=$!
+          cleanup() {
+            if kill -0 "$app_pid" 2>/dev/null; then kill "$app_pid"; fi
+            wait "$app_pid" 2>/dev/null || cleanup_wait_code=$?
+          }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4176/ >/dev/null; then ready=1; break; fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Team Docs readiness failed within 60 seconds." >> "$GITHUB_STEP_SUMMARY"
+            echo "run_exit=2" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          set +e
+          node dist/cli.js validate "$project"; validate_code=$?
+          node dist/cli.js plan "$project"; plan_code=$?
+          node dist/cli.js doctor "$project" --non-interactive --json; doctor_code=$?
+          node dist/cli.js run "$project" --non-interactive; run_code=$?
+          node dist/cli.js run "$project/api-mutation.yaml" "$results/api-mutation.json" --html "$results/api-mutation.html" --non-interactive; mutation_code=$?
+          node dist/cli.js run "$project/api-create-delete.yaml" "$results/api-create-delete.json" --html "$results/api-create-delete.html" --non-interactive; lifecycle_code=$?
+          set -e
+
+          printf 'validate=%s\nplan=%s\ndoctor=%s\nrun=%s\nmutation=%s\ncreate_delete=%s\n' "$validate_code" "$plan_code" "$doctor_code" "$run_code" "$mutation_code" "$lifecycle_code" > "$results/command-exits.txt"
+          echo "### Team Docs sample results" >> "$GITHUB_STEP_SUMMARY"
+          echo "validate=$validate_code, plan=$plan_code, doctor=$doctor_code, combined run=$run_code, PATCH=$mutation_code, CREATE/DELETE=$lifecycle_code." >> "$GITHUB_STEP_SUMMARY"
+          echo "Reports: sample-results/ and the project run folder under $project/results/. Artifact: team-docs-sample-reports." >> "$GITHUB_STEP_SUMMARY"
+          final_code=0
+          for code in "$validate_code" "$plan_code" "$run_code" "$mutation_code" "$lifecycle_code"; do
+            if [ "$code" -eq 1 ]; then final_code=1; break; fi
+            if [ "$code" -ne 0 ]; then final_code=2; fi
+          done
+          echo "run_exit=$final_code" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Upload reports (including failed and incomplete runs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: team-docs-sample-reports
+          path: |
+            sample-results/
+            ${{ runner.temp }}/accesscheck-team-docs-project/results/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Return the AccessCheck result
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ steps.sample.outputs.run_exit }}
+        run: |
+          if [ -z "$RESULT" ]; then echo "No report was produced; sample setup or readiness failed." >> "$GITHUB_STEP_SUMMARY"; exit 2; fi
+          exit "$RESULT"
