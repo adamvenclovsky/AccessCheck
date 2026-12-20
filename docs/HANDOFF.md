@@ -12,7 +12,9 @@ Milestone 2B is at audited commit `f9ae493` (full commit `f9ae493a6c7550c36eba98
 
 The cause of earlier Windows timeouts and subprocess errors remains unknown. Those historical failures must not be described as fixed based on the results above.
 
-Stage A added `.github/workflows/team-docs-sample.yml`. Stage B added normal-test failure diagnostics to `.github/workflows/ci.yml`. Stage C adds this quickstart and links it from the README. These milestone 3 changes have not yet had a true remote Actions run; local workflow verification is the next stage.
+Stage A added `.github/workflows/team-docs-sample.yml`. Stage B added normal-test failure diagnostics to `.github/workflows/ci.yml`. Stage C adds this quickstart and links it from the README. On Windows with Node `22.21.0`, build and typecheck passed. The full 277-test run completed with 273 passed, 2 failed, and 2 skipped: the API CLI test received a Node color warning before its JSON, and the Team Docs UI integration exceeded 30 seconds. Both passed in a focused rerun after clearing `NO_COLOR`; the UI test took 28.9 seconds. The historical Windows timeout cause remains unknown.
+
+The local Team Docs sample procedure was verified from a fresh folder: validate, plan, doctor, and healthy combined UI/API returned 0; the `api_leak` permission fault returned 1; removing Bob's API token returned 2 while UI remained PASS and API was INCOMPLETE. PATCH and CREATE/DELETE sample runs returned 0. Project summary links still resolved after moving the report folders. Workflow YAML parsed locally, but neither workflow has had a true remote GitHub Actions run.
 
 ## Remaining limitations
 

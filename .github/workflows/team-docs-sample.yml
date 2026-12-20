@@ -39,8 +39,9 @@ jobs:
           mkdir -p "$project" "$results"
           cp examples/team-docs-project/accesscheck.yaml examples/team-docs-project/checks.yaml examples/team-docs-project/checks-mappings.json "$project/"
           cp examples/team-docs-project/api-checks.yaml "$project/"
-          cp examples/team-docs-mutation/api-checks.yaml "$project/api-mutation.yaml"
-          cp examples/team-docs-create-delete/api-checks.yaml "$project/api-create-delete.yaml"
+          mkdir -p "$project/api-mutation" "$project/api-create-delete"
+          cp examples/team-docs-mutation/api-checks.yaml "$project/api-mutation/api-checks.yaml"
+          cp examples/team-docs-create-delete/api-checks.yaml "$project/api-create-delete/api-checks.yaml"
 
           node test-apps/team-docs/server.mjs > "$RUNNER_TEMP/team-docs.log" 2>&1 &
           app_pid=$!
@@ -66,14 +67,27 @@ jobs:
           node dist/cli.js plan "$project"; plan_code=$?
           node dist/cli.js doctor "$project" --non-interactive --json; doctor_code=$?
           node dist/cli.js run "$project" --non-interactive; run_code=$?
-          node dist/cli.js run "$project/api-mutation.yaml" "$results/api-mutation.json" --html "$results/api-mutation.html" --non-interactive; mutation_code=$?
-          node dist/cli.js run "$project/api-create-delete.yaml" "$results/api-create-delete.json" --html "$results/api-create-delete.html" --non-interactive; lifecycle_code=$?
+          node dist/cli.js run "$project/api-mutation/api-checks.yaml" "$results/api-mutation.json" --html "$results/api-mutation.html" --non-interactive; mutation_code=$?
+          node dist/cli.js run "$project/api-create-delete/api-checks.yaml" "$results/api-create-delete.json" --html "$results/api-create-delete.html" --non-interactive; lifecycle_code=$?
           set -e
 
           printf 'validate=%s\nplan=%s\ndoctor=%s\nrun=%s\nmutation=%s\ncreate_delete=%s\n' "$validate_code" "$plan_code" "$doctor_code" "$run_code" "$mutation_code" "$lifecycle_code" > "$results/command-exits.txt"
           echo "### Team Docs sample results" >> "$GITHUB_STEP_SUMMARY"
           echo "validate=$validate_code, plan=$plan_code, doctor=$doctor_code, combined run=$run_code, PATCH=$mutation_code, CREATE/DELETE=$lifecycle_code." >> "$GITHUB_STEP_SUMMARY"
-          echo "Reports: sample-results/ and the project run folder under $project/results/. Artifact: team-docs-sample-reports." >> "$GITHUB_STEP_SUMMARY"
+          project_report=$(find "$project/results" -name project.json -print -quit)
+          if [ -n "$project_report" ]; then
+            node --input-type=commonjs - "$project_report" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const fs = require("node:fs");
+          const report = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          for (const item of report.components) {
+            const result = item.failed ? "FAIL" : item.complete ? "PASS" : "INCOMPLETE";
+            console.log(`- ${item.component}: ${result} (exit ${item.exitCode})`);
+          }
+          NODE
+          else
+            echo "No combined project summary JSON was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Reports: project summary and detailed reports in project/results/; PATCH and CREATE/DELETE reports in sample-results/. Artifact: team-docs-sample-reports." >> "$GITHUB_STEP_SUMMARY"
           final_code=0
           for code in "$validate_code" "$plan_code" "$run_code" "$mutation_code" "$lifecycle_code"; do
             if [ "$code" -eq 1 ]; then final_code=1; break; fi

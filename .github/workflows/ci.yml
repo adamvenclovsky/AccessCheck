@@ -46,27 +46,32 @@ jobs:
         if: runner.os == 'Windows'
       - run: npm run build
       - name: Run normal test group
+        id: normal-tests
         shell: bash
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/normal-tests.json
+          PLAYWRIGHT_CMD: ${{ runner.os == 'Windows' && 'npx.cmd' || 'npx' }}
           TEST_GREP_INVERT: ${{ runner.os == 'Windows' && 'Team Docs UI checks|external unavailable target blocks dependent requests' || 'Team Docs UI checks' }}
         run: |
           mkdir -p test-results
           set +e
-          npx playwright test --grep-invert "$TEST_GREP_INVERT" --reporter=line,json 2>&1 | tee test-results/normal-tests.log
+          "$PLAYWRIGHT_CMD" playwright test --grep-invert "$TEST_GREP_INVERT" --reporter=line,json 2>&1 | tee test-results/normal-tests.log
           test_code=${PIPESTATUS[0]}
           exit "$test_code"
       - name: Collect normal test failure diagnostics
-        if: failure()
+        if: failure() && steps.normal-tests.outcome == 'failure'
         shell: bash
+        env:
+          NPM_CMD: ${{ runner.os == 'Windows' && 'npm.cmd' || 'npm' }}
+          PLAYWRIGHT_CMD: ${{ runner.os == 'Windows' && 'npx.cmd' || 'npx' }}
         run: |
           {
             echo "OS: $(uname -a)"
             echo "Node: $(node --version)"
-            echo "npm: $(npm --version)"
-            echo "Playwright: $(npx playwright --version)"
+            echo "npm: $($NPM_CMD --version)"
+            echo "Playwright: $($PLAYWRIGHT_CMD playwright --version)"
             echo "Installed browser(s):"
-            npx playwright install --list
+            "$PLAYWRIGHT_CMD" playwright install --list
           } > test-results/normal-test-environment.txt 2>&1
           if [ -f test-results/normal-tests.json ]; then
             node --input-type=commonjs -e 'const r=require("./test-results/normal-tests.json"); console.log(`Playwright worker count: ${r.config?.workers ?? "unavailable"}`)' >> test-results/normal-test-environment.txt
@@ -74,7 +79,7 @@ jobs:
             echo "Playwright worker count: unavailable (JSON report was not produced)" >> test-results/normal-test-environment.txt
           fi
       - name: Upload normal test failure diagnostics
-        if: failure()
+        if: failure() && steps.normal-tests.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: normal-test-diagnostics-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
