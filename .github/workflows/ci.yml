@@ -45,10 +45,45 @@ jobs:
       - run: npx playwright install chromium
         if: runner.os == 'Windows'
       - run: npm run build
-      - run: npx playwright test --grep-invert "Team Docs UI checks"
-        if: runner.os == 'Linux'
-      - run: npx playwright test --grep-invert "Team Docs UI checks|external unavailable target blocks dependent requests"
-        if: runner.os == 'Windows'
+      - name: Run normal test group
+        shell: bash
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/normal-tests.json
+          TEST_GREP_INVERT: ${{ runner.os == 'Windows' && 'Team Docs UI checks|external unavailable target blocks dependent requests' || 'Team Docs UI checks' }}
+        run: |
+          mkdir -p test-results
+          set +e
+          npx playwright test --grep-invert "$TEST_GREP_INVERT" --reporter=line,json 2>&1 | tee test-results/normal-tests.log
+          test_code=${PIPESTATUS[0]}
+          exit "$test_code"
+      - name: Collect normal test failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "OS: $(uname -a)"
+            echo "Node: $(node --version)"
+            echo "npm: $(npm --version)"
+            echo "Playwright: $(npx playwright --version)"
+            echo "Installed browser(s):"
+            npx playwright install --list
+          } > test-results/normal-test-environment.txt 2>&1
+          if [ -f test-results/normal-tests.json ]; then
+            node --input-type=commonjs -e 'const r=require("./test-results/normal-tests.json"); console.log(`Playwright worker count: ${r.config?.workers ?? "unavailable"}`)' >> test-results/normal-test-environment.txt
+          else
+            echo "Playwright worker count: unavailable (JSON report was not produced)" >> test-results/normal-test-environment.txt
+          fi
+      - name: Upload normal test failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: normal-test-diagnostics-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            test-results/normal-tests.log
+            test-results/normal-tests.json
+            test-results/normal-test-environment.txt
+          if-no-files-found: warn
+          retention-days: 7
 
   team-docs-integration:
     name: Team Docs integration (${{ matrix.os }})
