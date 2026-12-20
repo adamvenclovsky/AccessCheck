@@ -22,6 +22,8 @@ Configure API checks in `api-checks.yaml`. Use GET for read permissions, the [PA
 
 [Team Docs](test-apps/team-docs/) is the shared fictional UI and API integration target, with ready-to-run [UI](examples/team-docs-ui.json) and [API](examples/team-docs-api.json) projects.
 
+For an unattended sample pipeline in GitHub Actions, follow the [CI quickstart](docs/ci-quickstart.md). It explains the Team Docs tester workflow, reports and exit codes, and how to adapt the project to another application.
+
 ## Commands and results
 
 ```powershell
